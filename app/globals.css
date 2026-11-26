@@ -1,0 +1,30 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --background: #F8FAFC;
+  --surface: #FFFFFF;
+  --primary: #1D4ED8;
+  --primary-hover: #1E40AF;
+  --border: #E2E8F0;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--background);
+    color: #0F172A;
+  }
+
+  * {
+    border-color: var(--border);
+  }
+}
+
+.bg-grid-pattern {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.06) 1px, transparent 1px);
+  background-size: 36px 36px;
+}

@@ -1,0 +1,508 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { createClient } from "@/lib/supabase/server";
+import {
+  UnauthorizedError,
+  requirePermission,
+  type AuthenticatedProfile,
+} from "@/lib/security/admin-guard";
+import { PUBLIC_ERROR_MESSAGES, logServerError } from "@/lib/security/logger";
+import { rateLimit } from "@/lib/security/rate-limit";
+import {
+  assignClassSubjectSchema,
+  createAcademicYearSchema,
+  createClassSchema,
+  createGradeSchema,
+  createSubjectSchema,
+  recordIdSchema,
+  toggleAcademicYearSchema,
+} from "@/lib/security/validation";
+
+type ActionResult<T = null> =
+  | { ok: true; data?: T }
+  | { ok: false; error: string };
+
+async function assertAcademicsAccess(): Promise<
+  { ok: true; user: AuthenticatedProfile } | { ok: false; error: string }
+> {
+  try {
+    const user = await requirePermission("manage_academics");
+
+    const rateResult = await rateLimit({
+      key: "admin_academics_mutation",
+      identifier: user.userId,
+      limit: 60,
+      windowMs: 60_000,
+    });
+
+    if (!rateResult.success) {
+      return { ok: false, error: PUBLIC_ERROR_MESSAGES.RATE_LIMITED };
+    }
+
+    return { ok: true, user };
+  } catch (error) {
+    if (error instanceof UnauthorizedError) {
+      return {
+        ok: false,
+        error:
+          error.statusCode === 403
+            ? PUBLIC_ERROR_MESSAGES.FORBIDDEN
+            : PUBLIC_ERROR_MESSAGES.UNAUTHORIZED,
+      };
+    }
+    throw error;
+  }
+}
+
+export async function createAcademicYear(input: {
+  name: string;
+  is_active: boolean;
+}): Promise<ActionResult> {
+  try {
+    const auth = await assertAcademicsAccess();
+    if (!auth.ok) return auth;
+
+    const parsed = createAcademicYearSchema.safeParse(input);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error:
+          parsed.error.issues[0]?.message ??
+          PUBLIC_ERROR_MESSAGES.VALIDATION_FAILED,
+      };
+    }
+
+    const supabase = await createClient();
+    const { error } = await supabase.from("academic_years").insert({
+      name: parsed.data.name,
+      is_active: parsed.data.is_active,
+    });
+
+    if (error) {
+      logServerError("academics.createAcademicYear", error, {
+        userId: auth.user.userId,
+      });
+      return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+    }
+
+    revalidatePath("/admin/academics");
+    return { ok: true };
+  } catch (error) {
+    logServerError("academics.createAcademicYear.unexpected", error);
+    return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+  }
+}
+
+export async function toggleAcademicYear(
+  id: string,
+  is_active: boolean
+): Promise<ActionResult> {
+  try {
+    const auth = await assertAcademicsAccess();
+    if (!auth.ok) return auth;
+
+    const parsed = toggleAcademicYearSchema.safeParse({ id, is_active });
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error:
+          parsed.error.issues[0]?.message ??
+          PUBLIC_ERROR_MESSAGES.VALIDATION_FAILED,
+      };
+    }
+
+    const supabase = await createClient();
+    const { error } = await supabase
+      .from("academic_years")
+      .update({ is_active: parsed.data.is_active })
+      .eq("id", parsed.data.id);
+
+    if (error) {
+      logServerError("academics.toggleAcademicYear", error, {
+        userId: auth.user.userId,
+        id: parsed.data.id,
+      });
+      return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+    }
+
+    revalidatePath("/admin/academics");
+    return { ok: true };
+  } catch (error) {
+    logServerError("academics.toggleAcademicYear.unexpected", error);
+    return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+  }
+}
+
+export async function deleteAcademicYear(id: string): Promise<ActionResult> {
+  try {
+    const auth = await assertAcademicsAccess();
+    if (!auth.ok) return auth;
+
+    const parsedId = recordIdSchema.safeParse(id);
+    if (!parsedId.success) {
+      return { ok: false, error: PUBLIC_ERROR_MESSAGES.VALIDATION_FAILED };
+    }
+
+    const supabase = await createClient();
+    const { error } = await supabase
+      .from("academic_years")
+      .delete()
+      .eq("id", parsedId.data);
+
+    if (error) {
+      logServerError("academics.deleteAcademicYear", error, {
+        userId: auth.user.userId,
+        id: parsedId.data,
+      });
+      return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+    }
+
+    revalidatePath("/admin/academics");
+    return { ok: true };
+  } catch (error) {
+    logServerError("academics.deleteAcademicYear.unexpected", error);
+    return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+  }
+}
+
+export async function createGrade(input: {
+  name: string;
+}): Promise<ActionResult> {
+  try {
+    const auth = await assertAcademicsAccess();
+    if (!auth.ok) return auth;
+
+    const parsed = createGradeSchema.safeParse(input);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error:
+          parsed.error.issues[0]?.message ??
+          PUBLIC_ERROR_MESSAGES.VALIDATION_FAILED,
+      };
+    }
+
+    const supabase = await createClient();
+    const { error } = await supabase.from("grades").insert({
+      name: parsed.data.name,
+    });
+
+    if (error) {
+      logServerError("academics.createGrade", error, {
+        userId: auth.user.userId,
+      });
+      return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+    }
+
+    revalidatePath("/admin/academics");
+    return { ok: true };
+  } catch (error) {
+    logServerError("academics.createGrade.unexpected", error);
+    return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+  }
+}
+
+export async function deleteGrade(id: string): Promise<ActionResult> {
+  try {
+    const auth = await assertAcademicsAccess();
+    if (!auth.ok) return auth;
+
+    const parsedId = recordIdSchema.safeParse(id);
+    if (!parsedId.success) {
+      return { ok: false, error: PUBLIC_ERROR_MESSAGES.VALIDATION_FAILED };
+    }
+
+    const supabase = await createClient();
+    const { error } = await supabase
+      .from("grades")
+      .delete()
+      .eq("id", parsedId.data);
+
+    if (error) {
+      logServerError("academics.deleteGrade", error, {
+        userId: auth.user.userId,
+        id: parsedId.data,
+      });
+      return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+    }
+
+    revalidatePath("/admin/academics");
+    return { ok: true };
+  } catch (error) {
+    logServerError("academics.deleteGrade.unexpected", error);
+    return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+  }
+}
+
+export async function createClass(input: {
+  name: string;
+  grade_id: string;
+  academic_year_id: string;
+}): Promise<ActionResult> {
+  try {
+    const auth = await assertAcademicsAccess();
+    if (!auth.ok) return auth;
+
+    const parsed = createClassSchema.safeParse(input);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error:
+          parsed.error.issues[0]?.message ??
+          PUBLIC_ERROR_MESSAGES.VALIDATION_FAILED,
+      };
+    }
+
+    const supabase = await createClient();
+    const { error } = await supabase.from("classes").insert({
+      name: parsed.data.name,
+      grade_id: parsed.data.grade_id,
+      academic_year_id: parsed.data.academic_year_id,
+    });
+
+    if (error) {
+      logServerError("academics.createClass", error, {
+        userId: auth.user.userId,
+      });
+      return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+    }
+
+    revalidatePath("/admin/academics");
+    return { ok: true };
+  } catch (error) {
+    logServerError("academics.createClass.unexpected", error);
+    return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+  }
+}
+
+export async function deleteClass(id: string): Promise<ActionResult> {
+  try {
+    const auth = await assertAcademicsAccess();
+    if (!auth.ok) return auth;
+
+    const parsedId = recordIdSchema.safeParse(id);
+    if (!parsedId.success) {
+      return { ok: false, error: PUBLIC_ERROR_MESSAGES.VALIDATION_FAILED };
+    }
+
+    const supabase = await createClient();
+    const { error } = await supabase
+      .from("classes")
+      .delete()
+      .eq("id", parsedId.data);
+
+    if (error) {
+      logServerError("academics.deleteClass", error, {
+        userId: auth.user.userId,
+        id: parsedId.data,
+      });
+      return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+    }
+
+    revalidatePath("/admin/academics");
+    return { ok: true };
+  } catch (error) {
+    logServerError("academics.deleteClass.unexpected", error);
+    return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+  }
+}
+
+export async function createSubject(input: {
+  name: string;
+  grade_id: string;
+}): Promise<ActionResult> {
+  try {
+    const auth = await assertAcademicsAccess();
+    if (!auth.ok) return auth;
+
+    const parsed = createSubjectSchema.safeParse(input);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error:
+          parsed.error.issues[0]?.message ??
+          PUBLIC_ERROR_MESSAGES.VALIDATION_FAILED,
+      };
+    }
+
+    const supabase = await createClient();
+    const { error } = await supabase.from("subjects").insert({
+      name: parsed.data.name,
+      grade_id: parsed.data.grade_id,
+    });
+
+    if (error) {
+      logServerError("academics.createSubject", error, {
+        userId: auth.user.userId,
+      });
+      return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+    }
+
+    revalidatePath("/admin/academics");
+    return { ok: true };
+  } catch (error) {
+    logServerError("academics.createSubject.unexpected", error);
+    return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+  }
+}
+
+export async function deleteSubject(id: string): Promise<ActionResult> {
+  try {
+    const auth = await assertAcademicsAccess();
+    if (!auth.ok) return auth;
+
+    const parsedId = recordIdSchema.safeParse(id);
+    if (!parsedId.success) {
+      return { ok: false, error: PUBLIC_ERROR_MESSAGES.VALIDATION_FAILED };
+    }
+
+    const supabase = await createClient();
+    const { error } = await supabase
+      .from("subjects")
+      .delete()
+      .eq("id", parsedId.data);
+
+    if (error) {
+      logServerError("academics.deleteSubject", error, {
+        userId: auth.user.userId,
+        id: parsedId.data,
+      });
+      return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+    }
+
+    revalidatePath("/admin/academics");
+    return { ok: true };
+  } catch (error) {
+    logServerError("academics.deleteSubject.unexpected", error);
+    return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+  }
+}
+
+export async function assignTeacherToClassSubject(input: {
+  class_id: string;
+  subject_id: string;
+  teacher_id: string;
+}): Promise<ActionResult> {
+  try {
+    const auth = await assertAcademicsAccess();
+    if (!auth.ok) return auth;
+
+    const parsed = assignClassSubjectSchema.safeParse(input);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error:
+          parsed.error.issues[0]?.message ??
+          PUBLIC_ERROR_MESSAGES.VALIDATION_FAILED,
+      };
+    }
+
+    const supabase = await createClient();
+
+    const [classRes, subjectRes, teacherRes, existingRes] = await Promise.all([
+      supabase
+        .from("classes")
+        .select("id, grade_id")
+        .eq("id", parsed.data.class_id)
+        .single(),
+      supabase
+        .from("subjects")
+        .select("id, grade_id")
+        .eq("id", parsed.data.subject_id)
+        .single(),
+      supabase
+        .from("profiles")
+        .select("id, role")
+        .eq("id", parsed.data.teacher_id)
+        .single(),
+      supabase
+        .from("class_subjects")
+        .select("id")
+        .eq("class_id", parsed.data.class_id)
+        .eq("subject_id", parsed.data.subject_id)
+        .maybeSingle(),
+    ]);
+
+    if (classRes.error || !classRes.data) {
+      return { ok: false, error: "الفصل المحدد غير موجود" };
+    }
+
+    if (subjectRes.error || !subjectRes.data) {
+      return { ok: false, error: "المادة المحددة غير موجودة" };
+    }
+
+    if (classRes.data.grade_id !== subjectRes.data.grade_id) {
+      return {
+        ok: false,
+        error: "المادة المختارة لا تنتمي إلى نفس الصف الدراسي الخاص بالفصل",
+      };
+    }
+
+    if (
+      teacherRes.error ||
+      !teacherRes.data ||
+      teacherRes.data.role !== "teacher"
+    ) {
+      return { ok: false, error: "المدرس المحدد غير صالح" };
+    }
+
+    if (existingRes.data) {
+      return {
+        ok: false,
+        error: "تم تعيين مدرس لهذه المادة في هذا الفصل مسبقاً",
+      };
+    }
+
+    const { error } = await supabase.from("class_subjects").insert({
+      class_id: parsed.data.class_id,
+      subject_id: parsed.data.subject_id,
+      teacher_id: parsed.data.teacher_id,
+    });
+
+    if (error) {
+      logServerError("academics.assignTeacher", error, {
+        userId: auth.user.userId,
+      });
+      return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+    }
+
+    revalidatePath("/admin/academics");
+    return { ok: true };
+  } catch (error) {
+    logServerError("academics.assignTeacher.unexpected", error);
+    return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+  }
+}
+
+export async function deleteClassSubject(id: string): Promise<ActionResult> {
+  try {
+    const auth = await assertAcademicsAccess();
+    if (!auth.ok) return auth;
+
+    const parsedId = recordIdSchema.safeParse(id);
+    if (!parsedId.success) {
+      return { ok: false, error: PUBLIC_ERROR_MESSAGES.VALIDATION_FAILED };
+    }
+
+    const supabase = await createClient();
+    const { error } = await supabase
+      .from("class_subjects")
+      .delete()
+      .eq("id", parsedId.data);
+
+    if (error) {
+      logServerError("academics.deleteClassSubject", error, {
+        userId: auth.user.userId,
+        id: parsedId.data,
+      });
+      return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+    }
+
+    revalidatePath("/admin/academics");
+    return { ok: true };
+  } catch (error) {
+    logServerError("academics.deleteClassSubject.unexpected", error);
+    return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+  }
+}

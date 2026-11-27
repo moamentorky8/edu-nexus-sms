@@ -4,7 +4,10 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { PUBLIC_ERROR_MESSAGES, logServerError } from "@/lib/security/logger";
 import { saveAttendanceSchema } from "@/lib/security/validation";
-import { assertTeacherModuleAction } from "@/lib/teacher/queries";
+import {
+  assertTeacherModuleAction,
+  assertTeacherOwnsClassSubject,
+} from "@/lib/teacher/queries";
 import type { AttendanceStatus } from "@/types/database";
 
 export async function saveAttendanceAction(input: {
@@ -34,6 +37,14 @@ export async function saveAttendanceAction(input: {
           parsed.error.issues[0]?.message ??
           PUBLIC_ERROR_MESSAGES.VALIDATION_FAILED,
       };
+    }
+
+    const ownership = await assertTeacherOwnsClassSubject(
+      auth.user,
+      parsed.data.class_subject_id
+    );
+    if (!ownership.ok) {
+      return ownership;
     }
 
     const supabase = await createClient();

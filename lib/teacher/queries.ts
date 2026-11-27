@@ -8,20 +8,26 @@ import {
 import { PUBLIC_ERROR_MESSAGES, logServerError } from "@/lib/security/logger";
 import type { PermissionKey } from "@/lib/security/permissions";
 import { rateLimit } from "@/lib/security/rate-limit";
+import type { UserRole } from "@/types/database";
 
 export interface TeacherClassSubjectOption {
   id: string;
   classId: string;
   className: string;
+  gradeName: string;
   subjectName: string;
   label: string;
-  isAssignedToMe: boolean;
 }
 
 export interface StudentOption {
   id: string;
   fullName: string;
   classId: string | null;
+}
+
+function unwrapRel<T>(value: T | T[] | null | undefined): T | null {
+  if (!value) return null;
+  return Array.isArray(value) ? (value[0] ?? null) : value;
 }
 
 export async function assertTeacherModuleAction(
@@ -59,13 +65,48 @@ export async function assertTeacherModuleAction(
   }
 }
 
+export async function assertTeacherOwnsClassSubject(
+  user: AuthenticatedProfile,
+  classSubjectId: string
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const supabase = await createClient();
+  let query = supabase
+    .from("class_subjects")
+    .select("id, teacher_id")
+    .eq("id", classSubjectId);
+
+  if (user.role !== "admin") {
+    query = query.eq("teacher_id", user.userId);
+  }
+
+  const { data, error } = await query.maybeSingle();
+
+  if (error || !data) {
+    return {
+      ok: false,
+      error: "غير مصرح لك بالوصول إلى هذا الفصل أو المادة",
+    };
+  }
+
+  return { ok: true };
+}
+
 export async function fetchTeacherClassSubjects(
-  userId: string
+  userId: string,
+  role: UserRole = "teacher"
 ): Promise<TeacherClassSubjectOption[]> {
   const supabase = await createClient();
-  const { data, error } = await supabase
+  let query = supabase
     .from("class_subjects")
-    .select("id, class_id, teacher_id, classes(id, name), subjects(id, name)");
+    .select(
+      "id, class_id, teacher_id, classes(id, name, grades(id, name)), subjects(id, name)"
+    );
+
+  if (role !== "admin") {
+    query = query.eq("teacher_id", userId);
+  }
+
+  const { data, error } = await query;
 
   if (error) {
     logServerError("teacherQueries.classSubjects", error, { userId });
@@ -75,37 +116,47 @@ export async function fetchTeacherClassSubjects(
   const mapped: TeacherClassSubjectOption[] = [];
 
   for (const row of data ?? []) {
-    const classObj = Array.isArray(row.classes) ? row.classes[0] : row.classes;
-    const subjectObj = Array.isArray(row.subjects)
-      ? row.subjects[0]
-      : row.subjects;
+    const classObj = unwrapRel(row.classes);
+    const gradeObj = unwrapRel(classObj?.grades);
+    const subjectObj = unwrapRel(row.subjects);
 
     if (!row.class_id || !classObj || !subjectObj) {
       continue;
     }
 
+    const gradeName = gradeObj?.name ?? "";
+    const classTitle = gradeName ? `${gradeName} - ${classObj.name}` : classObj.name;
+
     mapped.push({
       id: row.id,
       classId: row.class_id,
       className: classObj.name,
+      gradeName,
       subjectName: subjectObj.name,
-      label: `${subjectObj.name} — ${classObj.name}`,
-      isAssignedToMe: row.teacher_id === userId,
+      label: `${subjectObj.name} — ${classTitle}`,
     });
   }
 
-  return mapped.sort(
-    (a, b) => Number(b.isAssignedToMe) - Number(a.isAssignedToMe)
-  );
+  return mapped;
 }
 
-export async function fetchStudentsList(): Promise<StudentOption[]> {
+export async function fetchStudentsList(
+  classIds?: string[]
+): Promise<StudentOption[]> {
   const supabase = await createClient();
-  const { data, error } = await supabase
+  let query = supabase
     .from("profiles")
     .select("id, full_name, class_id")
     .eq("role", "student")
     .order("full_name", { ascending: true });
+
+  if (classIds && classIds.length > 0) {
+    query = query.in("class_id", classIds);
+  } else if (classIds && classIds.length === 0) {
+    return [];
+  }
+
+  const { data, error } = await query;
 
   if (error) {
     logServerError("teacherQueries.students", error);

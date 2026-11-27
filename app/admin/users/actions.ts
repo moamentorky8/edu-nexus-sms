@@ -13,9 +13,13 @@ import { type PermissionKey } from "@/lib/security/permissions";
 import { rateLimit } from "@/lib/security/rate-limit";
 import {
   adminUserRowSchema,
+  assignTeacherClassSubjectSchema,
   createUserWithPermissionsSchema,
   deleteUserOutputSchema,
+  recordIdSchema,
+  updateParentStudentsSchema,
   updatePermissionsOutputSchema,
+  updateStudentClassSchema,
   updateUserPermissionsSchema,
   userIdSchema,
   validateOutput,
@@ -24,6 +28,27 @@ import type { UserRole } from "@/types/database";
 
 export type AdminUserRow = z.infer<typeof adminUserRowSchema>;
 
+export interface ClassSelectOption {
+  id: string;
+  name: string;
+  grade_id: string | null;
+  grade_name: string;
+  academic_year_name: string;
+  label: string;
+}
+
+export interface SubjectSelectOption {
+  id: string;
+  name: string;
+  grade_id: string | null;
+}
+
+export interface StudentSelectOption {
+  id: string;
+  full_name: string;
+  class_label: string | null;
+}
+
 export interface CreateUserInput {
   full_name: string;
   email: string;
@@ -31,6 +56,8 @@ export interface CreateUserInput {
   phone?: string | null;
   role: UserRole;
   permissions: PermissionKey[];
+  class_id?: string | null;
+  student_ids?: string[];
 }
 
 type ActionResult<T> = { ok: true; data: T } | { ok: false; error: string };
@@ -76,6 +103,8 @@ function normalizeCreateUserPayload(input: FormData | CreateUserInput) {
       phone: input.get("phone") ? String(input.get("phone")) : null,
       role: String(input.get("role") ?? ""),
       permissions: input.getAll("permissions").map(String),
+      class_id: input.get("class_id") ? String(input.get("class_id")) : null,
+      student_ids: input.getAll("student_ids").map(String),
     };
   }
   return input;
@@ -102,8 +131,16 @@ export async function createUserAction(
       };
     }
 
-    const { full_name, email, password, phone, role, permissions } =
-      parsed.data;
+    const {
+      full_name,
+      email,
+      password,
+      phone,
+      role,
+      permissions,
+      class_id,
+      student_ids,
+    } = parsed.data;
 
     const supabaseAdmin = createAdminClient();
     const { data: createdAuth, error: authError } =
@@ -131,6 +168,7 @@ export async function createUserAction(
     }
 
     const newUserId = createdAuth.user.id;
+    const studentClassId = role === "student" ? (class_id ?? null) : null;
 
     const { data: insertedProfile, error: profileError } = await supabaseAdmin
       .from("profiles")
@@ -139,9 +177,10 @@ export async function createUserAction(
         full_name,
         role,
         phone: phone || null,
+        class_id: studentClassId,
         permissions,
       })
-      .select("id, full_name, role, phone, permissions, created_at")
+      .select("id, full_name, role, phone, class_id, permissions, created_at")
       .single();
 
     if (profileError || !insertedProfile) {
@@ -157,9 +196,67 @@ export async function createUserAction(
       return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
     }
 
+    let linkedStudentIds: string[] = [];
+    let linkedStudentNames: string[] = [];
+
+    if (role === "parent" && student_ids.length > 0) {
+      const uniqueStudentIds = Array.from(new Set(student_ids));
+      const { error: linkError } = await supabaseAdmin
+        .from("parent_student")
+        .insert(
+          uniqueStudentIds.map((studentId) => ({
+            parent_id: newUserId,
+            student_id: studentId,
+          }))
+        );
+
+      if (linkError) {
+        logServerError("adminUsers.linkParentStudents", linkError, {
+          adminId: authCheck.admin.userId,
+          parentId: newUserId,
+        });
+        await supabaseAdmin.auth.admin.deleteUser(newUserId).catch((err) => {
+          logServerError("adminUsers.rollbackAuthUserAfterLink", err, {
+            targetUserId: newUserId,
+          });
+        });
+        return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+      }
+
+      const { data: linkedProfiles } = await supabaseAdmin
+        .from("profiles")
+        .select("id, full_name")
+        .in("id", uniqueStudentIds);
+
+      linkedStudentIds = uniqueStudentIds;
+      linkedStudentNames = (linkedProfiles ?? []).map((p) => p.full_name);
+    }
+
+    let classLabel: string | null = null;
+    if (studentClassId) {
+      const { data: classRow } = await supabaseAdmin
+        .from("classes")
+        .select("name, grades(name)")
+        .eq("id", studentClassId)
+        .single();
+
+      if (classRow) {
+        const gradeRel = Array.isArray(classRow.grades)
+          ? classRow.grades[0]
+          : classRow.grades;
+        classLabel = gradeRel?.name
+          ? `${gradeRel.name} - ${classRow.name}`
+          : classRow.name;
+      }
+    }
+
     const safeUser = validateOutput(adminUserRowSchema, {
       ...insertedProfile,
       email: createdAuth.user.email ?? email,
+      class_label: classLabel,
+      linked_student_ids: linkedStudentIds,
+      linked_student_names: linkedStudentNames,
+      teacher_assignments: [],
     });
 
     revalidatePath("/admin/users");
@@ -221,6 +318,342 @@ export async function updateUserPermissionsAction(
     return { ok: true, data: safeOutput };
   } catch (error) {
     logServerError("adminUsers.updateUserPermissionsAction", error);
+    return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+  }
+}
+
+export async function updateStudentClassAction(
+  studentId: string,
+  classId: string
+): Promise<
+  ActionResult<{ studentId: string; classId: string; classLabel: string }>
+> {
+  try {
+    const authCheck = await assertAdminActionAccess();
+    if (!authCheck.ok) return authCheck;
+
+    const parsed = updateStudentClassSchema.safeParse({ studentId, classId });
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error:
+          parsed.error.issues[0]?.message ??
+          PUBLIC_ERROR_MESSAGES.VALIDATION_FAILED,
+      };
+    }
+
+    const supabaseAdmin = createAdminClient();
+    const { data: classRow, error: classError } = await supabaseAdmin
+      .from("classes")
+      .select("id, name, grades(name)")
+      .eq("id", parsed.data.classId)
+      .single();
+
+    if (classError || !classRow) {
+      return { ok: false, error: "الفصل الدراسي المحدد غير موجود" };
+    }
+
+    const { error: updateError } = await supabaseAdmin
+      .from("profiles")
+      .update({ class_id: parsed.data.classId })
+      .eq("id", parsed.data.studentId)
+      .eq("role", "student");
+
+    if (updateError) {
+      logServerError("adminUsers.updateStudentClass", updateError, {
+        adminId: authCheck.admin.userId,
+        studentId: parsed.data.studentId,
+      });
+      return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+    }
+
+    const gradeRel = Array.isArray(classRow.grades)
+      ? classRow.grades[0]
+      : classRow.grades;
+    const classLabel = gradeRel?.name
+      ? `${gradeRel.name} - ${classRow.name}`
+      : classRow.name;
+
+    revalidatePath("/admin/users");
+    revalidatePath("/teacher/attendance");
+    revalidatePath("/teacher/grades");
+
+    return {
+      ok: true,
+      data: {
+        studentId: parsed.data.studentId,
+        classId: parsed.data.classId,
+        classLabel,
+      },
+    };
+  } catch (error) {
+    logServerError("adminUsers.updateStudentClassAction", error);
+    return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+  }
+}
+
+export async function updateParentStudentsAction(
+  parentId: string,
+  studentIds: string[]
+): Promise<
+  ActionResult<{
+    parentId: string;
+    studentIds: string[];
+    studentNames: string[];
+  }>
+> {
+  try {
+    const authCheck = await assertAdminActionAccess();
+    if (!authCheck.ok) return authCheck;
+
+    const parsed = updateParentStudentsSchema.safeParse({
+      parentId,
+      studentIds,
+    });
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error:
+          parsed.error.issues[0]?.message ??
+          PUBLIC_ERROR_MESSAGES.VALIDATION_FAILED,
+      };
+    }
+
+    const supabaseAdmin = createAdminClient();
+    const { error: deleteError } = await supabaseAdmin
+      .from("parent_student")
+      .delete()
+      .eq("parent_id", parsed.data.parentId);
+
+    if (deleteError) {
+      logServerError("adminUsers.clearParentStudents", deleteError, {
+        parentId: parsed.data.parentId,
+      });
+      return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+    }
+
+    let studentNames: string[] = [];
+    if (parsed.data.studentIds.length > 0) {
+      const { error: insertError } = await supabaseAdmin
+        .from("parent_student")
+        .insert(
+          parsed.data.studentIds.map((studentId) => ({
+            parent_id: parsed.data.parentId,
+            student_id: studentId,
+          }))
+        );
+
+      if (insertError) {
+        logServerError("adminUsers.insertParentStudents", insertError, {
+          parentId: parsed.data.parentId,
+        });
+        return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+      }
+
+      const { data: studentProfiles } = await supabaseAdmin
+        .from("profiles")
+        .select("full_name")
+        .in("id", parsed.data.studentIds);
+
+      studentNames = (studentProfiles ?? []).map((s) => s.full_name);
+    }
+
+    revalidatePath("/admin/users");
+
+    return {
+      ok: true,
+      data: {
+        parentId: parsed.data.parentId,
+        studentIds: parsed.data.studentIds,
+        studentNames,
+      },
+    };
+  } catch (error) {
+    logServerError("adminUsers.updateParentStudentsAction", error);
+    return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+  }
+}
+
+export async function assignTeacherClassSubjectAction(input: {
+  teacherId: string;
+  classId: string;
+  subjectId: string;
+}): Promise<
+  ActionResult<{
+    id: string;
+    class_id: string;
+    subject_id: string;
+    label: string;
+  }>
+> {
+  try {
+    const authCheck = await assertAdminActionAccess();
+    if (!authCheck.ok) return authCheck;
+
+    const parsed = assignTeacherClassSubjectSchema.safeParse(input);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error:
+          parsed.error.issues[0]?.message ??
+          PUBLIC_ERROR_MESSAGES.VALIDATION_FAILED,
+      };
+    }
+
+    const supabaseAdmin = createAdminClient();
+    const [classRes, subjectRes, teacherRes, existingRes] = await Promise.all([
+      supabaseAdmin
+        .from("classes")
+        .select("id, name, grade_id, grades(name)")
+        .eq("id", parsed.data.classId)
+        .single(),
+      supabaseAdmin
+        .from("subjects")
+        .select("id, name, grade_id")
+        .eq("id", parsed.data.subjectId)
+        .single(),
+      supabaseAdmin
+        .from("profiles")
+        .select("id, role")
+        .eq("id", parsed.data.teacherId)
+        .single(),
+      supabaseAdmin
+        .from("class_subjects")
+        .select("id, teacher_id")
+        .eq("class_id", parsed.data.classId)
+        .eq("subject_id", parsed.data.subjectId)
+        .maybeSingle(),
+    ]);
+
+    if (classRes.error || !classRes.data) {
+      return { ok: false, error: "الفصل المحدد غير موجود" };
+    }
+    if (subjectRes.error || !subjectRes.data) {
+      return { ok: false, error: "المادة المحددة غير موجودة" };
+    }
+    if (classRes.data.grade_id !== subjectRes.data.grade_id) {
+      return {
+        ok: false,
+        error: "المادة المختارة لا تنتمي إلى نفس الصف الدراسي الخاص بالفصل",
+      };
+    }
+    if (
+      teacherRes.error ||
+      !teacherRes.data ||
+      teacherRes.data.role !== "teacher"
+    ) {
+      return { ok: false, error: "المدرس المحدد غير صالح" };
+    }
+
+    if (existingRes.data?.teacher_id === parsed.data.teacherId) {
+      return {
+        ok: false,
+        error: "تم تعيين هذا الفصل وهذه المادة للمدرس مسبقاً",
+      };
+    }
+
+    let assignmentId = "";
+    if (existingRes.data) {
+      const { data: updated, error: updateErr } = await supabaseAdmin
+        .from("class_subjects")
+        .update({ teacher_id: parsed.data.teacherId })
+        .eq("id", existingRes.data.id)
+        .select("id")
+        .single();
+
+      if (updateErr || !updated) {
+        logServerError("adminUsers.reassignClassSubject", updateErr);
+        return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+      }
+      assignmentId = updated.id;
+    } else {
+      const { data: inserted, error: insertErr } = await supabaseAdmin
+        .from("class_subjects")
+        .insert({
+          class_id: parsed.data.classId,
+          subject_id: parsed.data.subjectId,
+          teacher_id: parsed.data.teacherId,
+        })
+        .select("id")
+        .single();
+
+      if (insertErr || !inserted) {
+        logServerError("adminUsers.insertClassSubject", insertErr);
+        return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+      }
+      assignmentId = inserted.id;
+    }
+
+    const gradeRel = Array.isArray(classRes.data.grades)
+      ? classRes.data.grades[0]
+      : classRes.data.grades;
+    const classTitle = gradeRel?.name
+      ? `${gradeRel.name} - ${classRes.data.name}`
+      : classRes.data.name;
+
+    revalidatePath("/admin/users");
+    revalidatePath("/admin/academics");
+    revalidatePath("/teacher");
+    revalidatePath("/teacher/assignments");
+    revalidatePath("/teacher/lessons");
+    revalidatePath("/teacher/attendance");
+    revalidatePath("/teacher/grades");
+
+    return {
+      ok: true,
+      data: {
+        id: assignmentId,
+        class_id: parsed.data.classId,
+        subject_id: parsed.data.subjectId,
+        label: `${subjectRes.data.name} (${classTitle})`,
+      },
+    };
+  } catch (error) {
+    logServerError("adminUsers.assignTeacherClassSubjectAction", error);
+    return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+  }
+}
+
+export async function removeTeacherClassSubjectAction(
+  classSubjectId: string,
+  teacherId: string
+): Promise<ActionResult<{ id: string }>> {
+  try {
+    const authCheck = await assertAdminActionAccess();
+    if (!authCheck.ok) return authCheck;
+
+    const parsedCsId = recordIdSchema.safeParse(classSubjectId);
+    const parsedTeacherId = userIdSchema.safeParse(teacherId);
+    if (!parsedCsId.success || !parsedTeacherId.success) {
+      return { ok: false, error: PUBLIC_ERROR_MESSAGES.VALIDATION_FAILED };
+    }
+
+    const supabaseAdmin = createAdminClient();
+    const { error } = await supabaseAdmin
+      .from("class_subjects")
+      .update({ teacher_id: null })
+      .eq("id", parsedCsId.data)
+      .eq("teacher_id", parsedTeacherId.data);
+
+    if (error) {
+      logServerError("adminUsers.removeTeacherClassSubject", error, {
+        classSubjectId: parsedCsId.data,
+        teacherId: parsedTeacherId.data,
+      });
+      return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+    }
+
+    revalidatePath("/admin/users");
+    revalidatePath("/admin/academics");
+    revalidatePath("/teacher");
+    revalidatePath("/teacher/assignments");
+    revalidatePath("/teacher/lessons");
+    revalidatePath("/teacher/attendance");
+    revalidatePath("/teacher/grades");
+
+    return { ok: true, data: { id: parsedCsId.data } };
+  } catch (error) {
+    logServerError("adminUsers.removeTeacherClassSubjectAction", error);
     return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
   }
 }

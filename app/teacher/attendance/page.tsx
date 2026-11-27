@@ -16,16 +16,25 @@ export default async function TeacherAttendancePage() {
   const user = await requirePermissionOrRedirect("manage_attendance");
   const supabase = await createClient();
 
-  const [classSubjects, students, attendanceResult] = await Promise.all([
-    fetchTeacherClassSubjects(user.userId),
-    fetchStudentsList(),
-    supabase
-      .from("attendance")
-      .select(
-        "id, student_id, class_subject_id, date, session_number, status, note"
-      )
-      .order("date", { ascending: false })
-      .limit(20),
+  const classSubjects = await fetchTeacherClassSubjects(
+    user.userId,
+    user.role
+  );
+  const classSubjectIds = classSubjects.map((cs) => cs.id);
+  const classIds = Array.from(new Set(classSubjects.map((cs) => cs.classId)));
+
+  const [students, attendanceResult] = await Promise.all([
+    fetchStudentsList(classIds),
+    classSubjectIds.length > 0
+      ? supabase
+          .from("attendance")
+          .select(
+            "id, student_id, class_subject_id, date, session_number, status, note"
+          )
+          .in("class_subject_id", classSubjectIds)
+          .order("date", { ascending: false })
+          .limit(100)
+      : Promise.resolve({ data: [], error: null }),
   ]);
 
   if (attendanceResult.error) {

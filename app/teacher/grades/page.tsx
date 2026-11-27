@@ -16,12 +16,23 @@ export default async function TeacherGradesPage() {
   const user = await requirePermissionOrRedirect("manage_grades");
   const supabase = await createClient();
 
-  const [classSubjects, students, gradesResult] = await Promise.all([
-    fetchTeacherClassSubjects(user.userId),
-    fetchStudentsList(),
-    supabase
-      .from("student_grades")
-      .select("id, student_id, class_subject_id, coursework, midterm, final_exam"),
+  const classSubjects = await fetchTeacherClassSubjects(
+    user.userId,
+    user.role
+  );
+  const classSubjectIds = classSubjects.map((cs) => cs.id);
+  const classIds = Array.from(new Set(classSubjects.map((cs) => cs.classId)));
+
+  const [students, gradesResult] = await Promise.all([
+    fetchStudentsList(classIds),
+    classSubjectIds.length > 0
+      ? supabase
+          .from("student_grades")
+          .select(
+            "id, student_id, class_subject_id, coursework, midterm, final_exam"
+          )
+          .in("class_subject_id", classSubjectIds)
+      : Promise.resolve({ data: [], error: null }),
   ]);
 
   if (gradesResult.error) {

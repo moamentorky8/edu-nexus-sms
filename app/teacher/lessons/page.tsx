@@ -10,16 +10,22 @@ export default async function TeacherLessonsPage() {
   const user = await requirePermissionOrRedirect("manage_lessons");
   const supabase = await createClient();
 
-  const [classSubjects, lessonsResult] = await Promise.all([
-    fetchTeacherClassSubjects(user.userId),
-    supabase
-      .from("lessons")
-      .select(
-        "id, class_subject_id, title, description, video_url, file_url, created_at"
-      )
-      .order("created_at", { ascending: false })
-      .limit(50),
-  ]);
+  const classSubjects = await fetchTeacherClassSubjects(
+    user.userId,
+    user.role
+  );
+  const classSubjectIds = classSubjects.map((cs) => cs.id);
+
+  const lessonsResult =
+    classSubjectIds.length > 0
+      ? await supabase
+          .from("lessons")
+          .select(
+            "id, class_subject_id, title, description, video_url, file_url, created_at"
+          )
+          .in("class_subject_id", classSubjectIds)
+          .order("created_at", { ascending: false })
+      : { data: [], error: null };
 
   if (lessonsResult.error) {
     logServerError("teacherLessonsPage.fetch", lessonsResult.error);

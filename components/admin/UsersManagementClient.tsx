@@ -4,7 +4,9 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
+  BookOpen,
   CheckCircle2,
+  GraduationCap,
   Search,
   Shield,
   SlidersHorizontal,
@@ -13,10 +15,17 @@ import {
   Users,
   X,
 } from "lucide-react";
-import type { AdminUserRow } from "@/app/admin/users/actions";
+import type {
+  AdminUserRow,
+  ClassSelectOption,
+  StudentSelectOption,
+  SubjectSelectOption,
+} from "@/app/admin/users/actions";
 import { CreateUserModal } from "@/components/admin/CreateUserModal";
 import { DeleteUserModal } from "@/components/admin/DeleteUserModal";
 import { EditPermissionsModal } from "@/components/admin/EditPermissionsModal";
+import { EditUserRelationsModal } from "@/components/admin/EditUserRelationsModal";
+import { TeacherAssignmentsModal } from "@/components/admin/TeacherAssignmentsModal";
 import { ROLE_LABELS_AR } from "@/lib/auth/roles";
 import {
   PERMISSION_LABELS,
@@ -49,11 +58,17 @@ const ROLE_BADGE_CLASSES: Record<UserRole, string> = {
 interface UsersManagementClientProps {
   initialUsers: AdminUserRow[];
   currentAdminId: string;
+  classOptions: ClassSelectOption[];
+  subjectOptions: SubjectSelectOption[];
+  studentOptions: StudentSelectOption[];
 }
 
 export function UsersManagementClient({
   initialUsers,
   currentAdminId,
+  classOptions,
+  subjectOptions,
+  studentOptions,
 }: UsersManagementClientProps) {
   const router = useRouter();
   const [users, setUsers] = useState<AdminUserRow[]>(initialUsers);
@@ -61,6 +76,10 @@ export function UsersManagementClient({
   const [roleFilter, setRoleFilter] = useState<RoleFilter>("all");
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<AdminUserRow | null>(null);
+  const [relationsUser, setRelationsUser] = useState<AdminUserRow | null>(null);
+  const [teacherAssignUserId, setTeacherAssignUserId] = useState<string | null>(
+    null
+  );
   const [deletingUser, setDeletingUser] = useState<AdminUserRow | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
 
@@ -69,12 +88,15 @@ export function UsersManagementClient({
   }, [initialUsers]);
 
   useEffect(() => {
-    if (!toast) {
-      return;
-    }
+    if (!toast) return;
     const timer = setTimeout(() => setToast(null), 4500);
     return () => clearTimeout(timer);
   }, [toast]);
+
+  const teacherAssignUser = useMemo(
+    () => users.find((u) => u.id === teacherAssignUserId) ?? null,
+    [users, teacherAssignUserId]
+  );
 
   const roleCounts = useMemo(() => {
     const counts: Record<RoleFilter, number> = {
@@ -96,9 +118,7 @@ export function UsersManagementClient({
       if (roleFilter !== "all" && user.role !== roleFilter) {
         return false;
       }
-      if (!query) {
-        return true;
-      }
+      if (!query) return true;
       return (
         user.full_name.toLowerCase().includes(query) ||
         (user.email?.toLowerCase().includes(query) ?? false) ||
@@ -126,6 +146,99 @@ export function UsersManagementClient({
     setToast({
       type: "success",
       message: "تم تحديث صلاحيات المستخدم بنجاح",
+    });
+    router.refresh();
+  }
+
+  function handleStudentClassUpdated(
+    studentId: string,
+    classId: string,
+    classLabel: string
+  ) {
+    setUsers((prev) =>
+      prev.map((item) =>
+        item.id === studentId
+          ? { ...item, class_id: classId, class_label: classLabel }
+          : item
+      )
+    );
+    setToast({
+      type: "success",
+      message: "تم تحديث الفصل الدراسي للطالب بنجاح",
+    });
+    router.refresh();
+  }
+
+  function handleParentStudentsUpdated(
+    parentId: string,
+    studentIds: string[],
+    studentNames: string[]
+  ) {
+    setUsers((prev) =>
+      prev.map((item) =>
+        item.id === parentId
+          ? {
+              ...item,
+              linked_student_ids: studentIds,
+              linked_student_names: studentNames,
+            }
+          : item
+      )
+    );
+    setToast({
+      type: "success",
+      message: "تم تحديث ارتباط الأبناء بنجاح",
+    });
+    router.refresh();
+  }
+
+  function handleTeacherAssigned(
+    teacherId: string,
+    assignment: {
+      id: string;
+      class_id: string;
+      subject_id: string;
+      label: string;
+    }
+  ) {
+    setUsers((prev) =>
+      prev.map((item) =>
+        item.id === teacherId
+          ? {
+              ...item,
+              teacher_assignments: [
+                ...item.teacher_assignments.filter(
+                  (a) => a.id !== assignment.id
+                ),
+                assignment,
+              ],
+            }
+          : item
+      )
+    );
+    setToast({
+      type: "success",
+      message: `تم إسناد "${assignment.label}" للمدرس بنجاح`,
+    });
+    router.refresh();
+  }
+
+  function handleTeacherRemoved(teacherId: string, assignmentId: string) {
+    setUsers((prev) =>
+      prev.map((item) =>
+        item.id === teacherId
+          ? {
+              ...item,
+              teacher_assignments: item.teacher_assignments.filter(
+                (a) => a.id !== assignmentId
+              ),
+            }
+          : item
+      )
+    );
+    setToast({
+      type: "success",
+      message: "تمت إزالة المادة من المدرس بنجاح",
     });
     router.refresh();
   }
@@ -180,8 +293,8 @@ export function UsersManagementClient({
             </span>
           </div>
           <p className="text-sm text-slate-500">
-            إدارة حسابات الإدارة والمعلمين والطلاب وأولياء الأمور وتخصيص
-            الصلاحيات
+            إدارة الحسابات والصلاحيات وتعيين فصول الطلاب وتوزيع المدرسين وربط
+            أولياء الأمور
           </p>
         </div>
 
@@ -239,12 +352,11 @@ export function UsersManagementClient({
         </div>
 
         <div className="overflow-x-auto rounded-xl border border-[#E2E8F0]">
-          <table className="w-full min-w-[820px] text-right text-sm">
+          <table className="w-full min-w-[940px] text-right text-sm">
             <thead className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-xs font-bold text-slate-500">
               <tr>
                 <th className="px-4 py-3.5">المستخدم</th>
-                <th className="px-4 py-3.5">الهاتف</th>
-                <th className="px-4 py-3.5">الدور</th>
+                <th className="px-4 py-3.5">الدور والارتباط</th>
                 <th className="px-4 py-3.5">الصلاحيات</th>
                 <th className="px-4 py-3.5 text-left">الإجراءات</th>
               </tr>
@@ -252,7 +364,7 @@ export function UsersManagementClient({
             <tbody className="divide-y divide-[#E2E8F0] bg-white">
               {filteredUsers.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-12 text-center">
+                  <td colSpan={4} className="px-4 py-12 text-center">
                     <div className="mx-auto flex max-w-xs flex-col items-center gap-2 text-slate-400">
                       <Users className="h-8 w-8" />
                       <p className="text-sm font-semibold text-slate-600">
@@ -266,9 +378,6 @@ export function UsersManagementClient({
                 </tr>
               ) : (
                 filteredUsers.map((user) => {
-                  const previewPermissions = user.permissions.slice(0, 2);
-                  const remainingCount =
-                    user.permissions.length - previewPermissions.length;
                   const isSelf = user.id === currentAdminId;
 
                   return (
@@ -296,38 +405,89 @@ export function UsersManagementClient({
                               {user.email}
                             </p>
                           )}
+                          {user.phone && (
+                            <p
+                              dir="ltr"
+                              className="text-right font-mono text-[11px] text-slate-400"
+                            >
+                              {user.phone}
+                            </p>
+                          )}
                         </div>
                       </td>
 
-                      <td className="px-4 py-3.5 text-slate-600">
-                        {user.phone ? (
+                      <td className="px-4 py-3.5">
+                        <div className="space-y-1.5">
                           <span
-                            dir="ltr"
-                            className="inline-block font-mono text-xs"
+                            className={`inline-flex items-center rounded-lg border px-2.5 py-0.5 text-xs font-bold ${ROLE_BADGE_CLASSES[user.role]}`}
                           >
-                            {user.phone}
+                            {ROLE_LABELS_AR[user.role]}
                           </span>
-                        ) : (
-                          <span className="text-slate-400">—</span>
-                        )}
+
+                          {user.role === "student" && (
+                            <p className="text-xs text-slate-600">
+                              {user.class_label ? (
+                                <span className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
+                                  <GraduationCap className="h-3 w-3" />
+                                  <span>{user.class_label}</span>
+                                </span>
+                              ) : (
+                                <span className="text-[11px] text-rose-500">
+                                  غير مسكن بفصل
+                                </span>
+                              )}
+                            </p>
+                          )}
+
+                          {user.role === "teacher" && (
+                            <div className="flex flex-wrap gap-1">
+                              {user.teacher_assignments.length === 0 ? (
+                                <span className="text-[11px] text-slate-400">
+                                  لا توجد مواد مسندة
+                                </span>
+                              ) : (
+                                user.teacher_assignments.map((a) => (
+                                  <span
+                                    key={a.id}
+                                    className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700"
+                                  >
+                                    <BookOpen className="h-3 w-3" />
+                                    <span>{a.label}</span>
+                                  </span>
+                                ))
+                              )}
+                            </div>
+                          )}
+
+                          {user.role === "parent" && (
+                            <div className="flex flex-wrap gap-1">
+                              {user.linked_student_names.length === 0 ? (
+                                <span className="text-[11px] text-slate-400">
+                                  لا يوجد أبناء مرتبطون
+                                </span>
+                              ) : (
+                                user.linked_student_names.map((name) => (
+                                  <span
+                                    key={name}
+                                    className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
+                                  >
+                                    {name}
+                                  </span>
+                                ))
+                              )}
+                            </div>
+                          )}
+                        </div>
                       </td>
 
-                      <td className="px-4 py-3.5">
-                        <span
-                          className={`inline-flex items-center rounded-lg border px-2.5 py-1 text-xs font-bold ${ROLE_BADGE_CLASSES[user.role]}`}
-                        >
-                          {ROLE_LABELS_AR[user.role]}
-                        </span>
-                      </td>
-
-                      <td className="px-4 py-3.5">
+                      <td className="max-w-xs px-4 py-3.5">
                         {user.permissions.length === 0 ? (
                           <span className="text-xs text-slate-400">
                             بدون صلاحيات إدارية
                           </span>
                         ) : (
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {previewPermissions.map((perm) => (
+                          <div className="flex flex-wrap gap-1">
+                            {user.permissions.map((perm) => (
                               <span
                                 key={perm}
                                 className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-0.5 text-[11px] font-semibold text-slate-700"
@@ -336,17 +496,39 @@ export function UsersManagementClient({
                                 <span>{PERMISSION_LABELS[perm]}</span>
                               </span>
                             ))}
-                            {remainingCount > 0 && (
-                              <span className="rounded-md bg-blue-50 px-2 py-0.5 text-[11px] font-bold text-[#1D4ED8]">
-                                +{remainingCount} أخرى
-                              </span>
-                            )}
                           </div>
                         )}
                       </td>
 
                       <td className="px-4 py-3.5 text-left">
-                        <div className="inline-flex items-center gap-2">
+                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                          {user.role === "teacher" && (
+                            <button
+                              type="button"
+                              onClick={() => setTeacherAssignUserId(user.id)}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100"
+                            >
+                              <BookOpen className="h-3.5 w-3.5" />
+                              <span>توزيع الفصول والمواد</span>
+                            </button>
+                          )}
+
+                          {(user.role === "student" ||
+                            user.role === "parent") && (
+                            <button
+                              type="button"
+                              onClick={() => setRelationsUser(user)}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50/70 px-3 py-1.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100"
+                            >
+                              <GraduationCap className="h-3.5 w-3.5" />
+                              <span>
+                                {user.role === "student"
+                                  ? "تعديل الفصل"
+                                  : "ربط الأبناء"}
+                              </span>
+                            </button>
+                          )}
+
                           <button
                             type="button"
                             onClick={() => setEditingUser(user)}
@@ -383,6 +565,8 @@ export function UsersManagementClient({
 
       <CreateUserModal
         isOpen={isCreateOpen}
+        classOptions={classOptions}
+        studentOptions={studentOptions}
         onClose={() => setIsCreateOpen(false)}
         onUserCreated={handleUserCreated}
       />
@@ -391,6 +575,24 @@ export function UsersManagementClient({
         user={editingUser}
         onClose={() => setEditingUser(null)}
         onPermissionsUpdated={handlePermissionsUpdated}
+      />
+
+      <EditUserRelationsModal
+        user={relationsUser}
+        classOptions={classOptions}
+        studentOptions={studentOptions}
+        onClose={() => setRelationsUser(null)}
+        onStudentClassUpdated={handleStudentClassUpdated}
+        onParentStudentsUpdated={handleParentStudentsUpdated}
+      />
+
+      <TeacherAssignmentsModal
+        teacher={teacherAssignUser}
+        classOptions={classOptions}
+        subjectOptions={subjectOptions}
+        onClose={() => setTeacherAssignUserId(null)}
+        onAssigned={handleTeacherAssigned}
+        onRemoved={handleTeacherRemoved}
       />
 
       <DeleteUserModal

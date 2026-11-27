@@ -1,16 +1,22 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import {
   AlertCircle,
   Check,
   Eye,
   EyeOff,
   Loader2,
+  Search,
   UserPlus,
   X,
 } from "lucide-react";
-import { createUserAction, type AdminUserRow } from "@/app/admin/users/actions";
+import {
+  createUserAction,
+  type AdminUserRow,
+  type ClassSelectOption,
+  type StudentSelectOption,
+} from "@/app/admin/users/actions";
 import { ROLE_LABELS_AR } from "@/lib/auth/roles";
 import {
   DEFAULT_ROLE_PERMISSIONS,
@@ -22,6 +28,8 @@ import type { UserRole } from "@/types/database";
 
 interface CreateUserModalProps {
   isOpen: boolean;
+  classOptions: ClassSelectOption[];
+  studentOptions: StudentSelectOption[];
   onClose: () => void;
   onUserCreated: (user: AdminUserRow) => void;
 }
@@ -30,6 +38,8 @@ const ROLE_OPTIONS: UserRole[] = ["admin", "teacher", "student", "parent"];
 
 export function CreateUserModal({
   isOpen,
+  classOptions,
+  studentOptions,
   onClose,
   onUserCreated,
 }: CreateUserModalProps) {
@@ -38,12 +48,23 @@ export function CreateUserModal({
   const [password, setPassword] = useState("");
   const [phone, setPhone] = useState("");
   const [role, setRole] = useState<UserRole>("teacher");
+  const [classId, setClassId] = useState(classOptions[0]?.id ?? "");
+  const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([]);
+  const [studentSearch, setStudentSearch] = useState("");
   const [permissions, setPermissions] = useState<PermissionKey[]>(
     DEFAULT_ROLE_PERMISSIONS.teacher
   );
   const [showPassword, setShowPassword] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const filteredStudents = useMemo(() => {
+    const query = studentSearch.trim().toLowerCase();
+    if (!query) return studentOptions;
+    return studentOptions.filter((s) =>
+      s.full_name.toLowerCase().includes(query)
+    );
+  }, [studentOptions, studentSearch]);
 
   if (!isOpen) {
     return null;
@@ -55,6 +76,9 @@ export function CreateUserModal({
     setPassword("");
     setPhone("");
     setRole("teacher");
+    setClassId(classOptions[0]?.id ?? "");
+    setSelectedStudentIds([]);
+    setStudentSearch("");
     setPermissions([...DEFAULT_ROLE_PERMISSIONS.teacher]);
     setShowPassword(false);
     setErrorMessage(null);
@@ -63,11 +87,22 @@ export function CreateUserModal({
   function handleRoleChange(nextRole: UserRole) {
     setRole(nextRole);
     setPermissions([...DEFAULT_ROLE_PERMISSIONS[nextRole]]);
+    if (nextRole === "student" && !classId && classOptions[0]) {
+      setClassId(classOptions[0].id);
+    }
   }
 
   function togglePermission(key: PermissionKey) {
     setPermissions((prev) =>
       prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key]
+    );
+  }
+
+  function toggleStudent(studentId: string) {
+    setSelectedStudentIds((prev) =>
+      prev.includes(studentId)
+        ? prev.filter((id) => id !== studentId)
+        : [...prev, studentId]
     );
   }
 
@@ -90,6 +125,8 @@ export function CreateUserModal({
       phone: phone.trim() ? phone : null,
       role,
       permissions,
+      class_id: role === "student" ? classId || null : null,
+      student_ids: role === "parent" ? selectedStudentIds : [],
     });
 
     if (!parsed.success) {
@@ -138,7 +175,7 @@ export function CreateUserModal({
                 إضافة مستخدم جديد
               </h2>
               <p className="text-xs text-slate-500">
-                إنشاء حساب جديد وتعيين الدور والصلاحيات مباشرة
+                إنشاء حساب جديد وتعيين الدور والفصل والصلاحيات مباشرة
               </p>
             </div>
           </div>
@@ -247,6 +284,95 @@ export function CreateUserModal({
               </select>
             </div>
           </div>
+
+          {role === "student" && (
+            <div className="space-y-1.5 rounded-xl border border-indigo-200 bg-indigo-50/40 p-4">
+              <label
+                htmlFor="create-student-class"
+                className="block text-sm font-bold text-slate-800"
+              >
+                الفصل الدراسي للطالب <span className="text-rose-600">*</span>
+              </label>
+              {classOptions.length === 0 ? (
+                <p className="text-xs text-rose-600">
+                  لا توجد فصول دراسية مسجلة، يرجى إضافة فصل أولاً من صفحة الهيكل
+                  الدراسي.
+                </p>
+              ) : (
+                <select
+                  id="create-student-class"
+                  required
+                  value={classId}
+                  onChange={(e) => setClassId(e.target.value)}
+                  className="h-11 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-sm font-medium text-slate-900 outline-none focus:border-[#1D4ED8]"
+                >
+                  <option value="">اختر الفصل الدراسي...</option>
+                  {classOptions.map((cls) => (
+                    <option key={cls.id} value={cls.id}>
+                      {cls.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          )}
+
+          {role === "parent" && (
+            <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/40 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-bold text-slate-800">
+                  ربط الأبناء (الطلاب) ({selectedStudentIds.length})
+                </span>
+                <div className="relative w-52">
+                  <Search className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="search"
+                    value={studentSearch}
+                    onChange={(e) => setStudentSearch(e.target.value)}
+                    placeholder="بحث عن طالب..."
+                    className="h-8 w-full rounded-lg border border-[#E2E8F0] bg-white pl-3 pr-8 text-xs outline-none focus:border-[#1D4ED8]"
+                  />
+                </div>
+              </div>
+
+              {filteredStudents.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  لا يوجد طلاب متاحون للربط حالياً.
+                </p>
+              ) : (
+                <div className="grid max-h-40 gap-2 overflow-y-auto sm:grid-cols-2">
+                  {filteredStudents.map((student) => {
+                    const checked = selectedStudentIds.includes(student.id);
+                    return (
+                      <label
+                        key={student.id}
+                        className={`flex cursor-pointer items-center gap-2.5 rounded-lg border p-2.5 text-xs transition ${
+                          checked
+                            ? "border-amber-300 bg-white font-bold text-slate-900"
+                            : "border-[#E2E8F0] bg-white/70 text-slate-700"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleStudent(student.id)}
+                          className="h-4 w-4 rounded border-slate-300 text-[#1D4ED8]"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate">{student.full_name}</p>
+                          {student.class_label && (
+                            <p className="truncate text-[10px] font-normal text-slate-500">
+                              {student.class_label}
+                            </p>
+                          )}
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="space-y-2">
             <label

@@ -89,8 +89,52 @@ export const permissionsListSchema = z
   .array(permissionKeySchema)
   .transform((items) => Array.from(new Set(items)));
 
-export const createUserWithPermissionsSchema = createUserSchema.extend({
-  permissions: permissionsListSchema,
+export const createUserWithPermissionsSchema = createUserSchema
+  .extend({
+    permissions: permissionsListSchema,
+    class_id: z
+      .string()
+      .uuid("يرجى اختيار الفصل الدراسي للطالب")
+      .nullable()
+      .optional(),
+    student_ids: z.array(z.string().uuid()).optional().default([]),
+  })
+  .superRefine((data, ctx) => {
+    if (data.role === "student" && !data.class_id) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["class_id"],
+        message: "يرجى اختيار الفصل الدراسي للطالب",
+      });
+    }
+  });
+
+export const updateStudentClassSchema = z.object({
+  studentId: z.string().uuid("معرف الطالب غير صالح"),
+  classId: z.string().uuid("يرجى اختيار الفصل الدراسي"),
+});
+
+export const updateParentStudentsSchema = z.object({
+  parentId: z.string().uuid("معرف ولي الأمر غير صالح"),
+  studentIds: z
+    .array(z.string().uuid("معرف الطالب غير صالح"))
+    .transform((items) => Array.from(new Set(items))),
+});
+
+export const assignTeacherClassSubjectSchema = z.object({
+  teacherId: z.string().uuid("معرف المدرس غير صالح"),
+  classId: z.string().uuid("يرجى اختيار الفصل"),
+  subjectId: z.string().uuid("يرجى اختيار المادة الدراسية"),
+});
+
+export const gradeSubmissionSchema = z.object({
+  submissionId: z.string().uuid("معرف التسليم غير صالح"),
+  score: z.coerce.number().min(0, "الدرجة لا يمكن أن تكون سالبة").max(1000),
+  feedback: z
+    .string()
+    .optional()
+    .nullable()
+    .transform((val) => (val ? sanitizeInput(val) : null)),
 });
 
 export const updateUserPermissionsSchema = z.object({
@@ -99,6 +143,55 @@ export const updateUserPermissionsSchema = z.object({
 });
 
 export const userIdSchema = z.string().uuid("معرف المستخدم غير صالح");
+
+export const recordIdSchema = z.string().uuid("المعرف غير صالح");
+
+export const createAcademicYearSchema = z.object({
+  name: sanitizedString({
+    min: 2,
+    max: 100,
+    minMessage: "اسم السنة الدراسية يجب أن لا يقل عن حرفين",
+  }),
+  is_active: z.boolean(),
+});
+
+export const toggleAcademicYearSchema = z.object({
+  id: recordIdSchema,
+  is_active: z.boolean(),
+});
+
+export const createGradeSchema = z.object({
+  name: sanitizedString({
+    min: 2,
+    max: 100,
+    minMessage: "اسم الصف الدراسي يجب أن لا يقل عن حرفين",
+  }),
+});
+
+export const createClassSchema = z.object({
+  name: sanitizedString({
+    min: 1,
+    max: 100,
+    minMessage: "اسم الفصل مطلوب",
+  }),
+  grade_id: z.string().uuid("يرجى اختيار الصف الدراسي"),
+  academic_year_id: z.string().uuid("يرجى اختيار السنة الدراسية"),
+});
+
+export const createSubjectSchema = z.object({
+  name: sanitizedString({
+    min: 2,
+    max: 120,
+    minMessage: "اسم المادة الدراسية يجب أن لا يقل عن حرفين",
+  }),
+  grade_id: z.string().uuid("يرجى اختيار الصف الدراسي"),
+});
+
+export const assignClassSubjectSchema = z.object({
+  class_id: z.string().uuid("يرجى اختيار الفصل"),
+  subject_id: z.string().uuid("يرجى اختيار المادة الدراسية"),
+  teacher_id: z.string().uuid("يرجى اختيار المدرس"),
+});
 
 export const deleteUserOutputSchema = z.object({
   userId: z.string().uuid(),
@@ -250,6 +343,21 @@ export const adminUserRowSchema = z.object({
     .nullable()
     .transform((val) => (val ? sanitizeInput(val) : null)),
   role: userRoleSchema,
+  class_id: z.string().uuid().nullable().optional().default(null),
+  class_label: z.string().nullable().optional().default(null),
+  linked_student_ids: z.array(z.string().uuid()).optional().default([]),
+  linked_student_names: z.array(z.string()).optional().default([]),
+  teacher_assignments: z
+    .array(
+      z.object({
+        id: z.string().uuid(),
+        class_id: z.string().uuid(),
+        subject_id: z.string().uuid(),
+        label: z.string(),
+      })
+    )
+    .optional()
+    .default([]),
   permissions: z
     .array(z.string())
     .nullable()

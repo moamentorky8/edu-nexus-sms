@@ -105,7 +105,7 @@ export function GradesClient({
     if (!selectedClassSubjectId || classStudents.length === 0) {
       setFeedback({
         type: "error",
-        message: "يرجى اختيار مادة تحتوي على طلاب مسجلين",
+        message: "يرجى اختيار فصل ومادة تحتوي على طلاب مسجلين",
       });
       return;
     }
@@ -146,7 +146,7 @@ export function GradesClient({
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
-      <div className="rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-sm">
+      <div className="flex flex-col gap-4 rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-sm sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3">
           <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-amber-50 text-amber-700">
             <NotebookPen className="h-5 w-5" />
@@ -154,9 +154,30 @@ export function GradesClient({
           <div>
             <h2 className="text-xl font-bold text-slate-900">رصد الدرجات</h2>
             <p className="text-sm text-slate-500">
-              تسجيل وتحديث درجات أعمال السنة ومنتصف العام والامتحان النهائي
+              تسجيل وتحديث درجات طلاب الفصل والمادة المختارة فقط
             </p>
           </div>
+        </div>
+
+        <div className="w-full sm:w-80">
+          <label className="mb-1.5 block text-xs font-bold text-slate-600">
+            اختر الفصل والمادة
+          </label>
+          <select
+            value={selectedClassSubjectId}
+            onChange={(e) => setSelectedClassSubjectId(e.target.value)}
+            className="h-11 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 text-sm font-semibold text-slate-900 outline-none focus:border-[#1D4ED8] focus:bg-white"
+          >
+            {classSubjects.length === 0 ? (
+              <option value="">لا توجد فصول ومواد مسندة لك</option>
+            ) : (
+              classSubjects.map((cs) => (
+                <option key={cs.id} value={cs.id}>
+                  {cs.label}
+                </option>
+              ))
+            )}
+          </select>
         </div>
       </div>
 
@@ -180,29 +201,23 @@ export function GradesClient({
 
       {classSubjects.length === 0 ? (
         <div className="rounded-2xl border border-[#E2E8F0] bg-white p-8 text-center text-sm text-slate-500 shadow-sm">
-          لا توجد فصول ومواد دراسية مسجلة في النظام بعد.
+          لم يتم إسناد أي فصول أو مواد دراسية لحسابك بعد. يرجى مراجعة الإدارة.
         </div>
       ) : (
         <form
           onSubmit={handleSubmit}
           className="space-y-5 rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-sm"
         >
-          <div className="max-w-sm space-y-1.5">
-            <label className="block text-sm font-semibold text-slate-700">
-              المادة والفصل
-            </label>
-            <select
-              value={selectedClassSubjectId}
-              onChange={(e) => setSelectedClassSubjectId(e.target.value)}
-              className="h-11 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-sm font-medium outline-none focus:border-[#1D4ED8]"
-            >
-              {classSubjects.map((cs) => (
-                <option key={cs.id} value={cs.id}>
-                  {cs.label}
-                </option>
-              ))}
-            </select>
-          </div>
+          {selectedClassSubject && (
+            <div className="flex items-center justify-between">
+              <span className="rounded-lg bg-amber-50 px-3 py-1 text-xs font-bold text-amber-800">
+                {selectedClassSubject.label}
+              </span>
+              <span className="text-xs font-medium text-slate-500">
+                عدد الطلاب: {classStudents.length}
+              </span>
+            </div>
+          )}
 
           {classStudents.length === 0 ? (
             <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-6 text-center text-sm text-slate-500">

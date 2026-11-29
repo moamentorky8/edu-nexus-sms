@@ -1,4 +1,9 @@
-export type UserRole = "admin" | "teacher" | "student" | "parent";
+export type UserRole =
+  | "super_admin"
+  | "admin"
+  | "teacher"
+  | "student"
+  | "parent";
 export type AttendanceStatus = "present" | "absent" | "late";
 export type FeeStatus = "unpaid" | "pending_review" | "paid" | "partial";
 export type WarningSeverity = "note" | "warning" | "summon";
@@ -86,17 +91,29 @@ export type Database = {
       subjects: {
         Row: {
           id: string;
+          code: string | null;
           name: string;
+          stage: string | null;
+          track: string | null;
+          is_graded: boolean | null;
           grade_id: string | null;
         };
         Insert: {
           id?: string;
+          code?: string | null;
           name: string;
+          stage?: string | null;
+          track?: string | null;
+          is_graded?: boolean | null;
           grade_id?: string | null;
         };
         Update: {
           id?: string;
+          code?: string | null;
           name?: string;
+          stage?: string | null;
+          track?: string | null;
+          is_graded?: boolean | null;
           grade_id?: string | null;
         };
         Relationships: [
@@ -109,6 +126,42 @@ export type Database = {
           },
         ];
       };
+      grade_subjects: {
+        Row: {
+          id: string;
+          grade_id: string;
+          subject_id: string;
+          created_at: string | null;
+        };
+        Insert: {
+          id?: string;
+          grade_id: string;
+          subject_id: string;
+          created_at?: string | null;
+        };
+        Update: {
+          id?: string;
+          grade_id?: string;
+          subject_id?: string;
+          created_at?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "grade_subjects_grade_id_fkey";
+            columns: ["grade_id"];
+            isOneToOne: false;
+            referencedRelation: "grades";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "grade_subjects_subject_id_fkey";
+            columns: ["subject_id"];
+            isOneToOne: false;
+            referencedRelation: "subjects";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       profiles: {
         Row: {
           id: string;
@@ -117,6 +170,7 @@ export type Database = {
           phone: string | null;
           class_id: string | null;
           permissions: string[] | null;
+          is_suspended: boolean | null;
           created_at: string | null;
         };
         Insert: {
@@ -126,6 +180,7 @@ export type Database = {
           phone?: string | null;
           class_id?: string | null;
           permissions?: string[] | null;
+          is_suspended?: boolean | null;
           created_at?: string | null;
         };
         Update: {
@@ -135,6 +190,7 @@ export type Database = {
           phone?: string | null;
           class_id?: string | null;
           permissions?: string[] | null;
+          is_suspended?: boolean | null;
           created_at?: string | null;
         };
         Relationships: [
@@ -502,6 +558,84 @@ export type Database = {
           message?: string;
           severity?: WarningSeverity | null;
           is_read?: boolean | null;
+          created_at?: string | null;
+        };
+        Relationships: [];
+      };
+      tuition_payments: {
+        Row: {
+          id: string;
+          student_id: string;
+          academic_year: string;
+          fee_type: string | null;
+          total_amount: number;
+          paid_amount: number;
+          remaining_amount: number | null;
+          status: string;
+          payment_method: string | null;
+          payment_date: string | null;
+          notes: string | null;
+          created_at: string | null;
+        };
+        Insert: {
+          id?: string;
+          student_id: string;
+          academic_year: string;
+          fee_type?: string | null;
+          total_amount: number;
+          paid_amount?: number;
+          remaining_amount?: number | null;
+          status?: string;
+          payment_method?: string | null;
+          payment_date?: string | null;
+          notes?: string | null;
+          created_at?: string | null;
+        };
+        Update: {
+          id?: string;
+          student_id?: string;
+          academic_year?: string;
+          fee_type?: string | null;
+          total_amount?: number;
+          paid_amount?: number;
+          remaining_amount?: number | null;
+          status?: string;
+          payment_method?: string | null;
+          payment_date?: string | null;
+          notes?: string | null;
+          created_at?: string | null;
+        };
+        Relationships: [];
+      };
+      audit_logs: {
+        Row: {
+          id: string;
+          actor_id: string | null;
+          actor_email: string | null;
+          action: string;
+          target_user_id: string | null;
+          target_email: string | null;
+          details: Json | null;
+          created_at: string | null;
+        };
+        Insert: {
+          id?: string;
+          actor_id?: string | null;
+          actor_email?: string | null;
+          action: string;
+          target_user_id?: string | null;
+          target_email?: string | null;
+          details?: Json | null;
+          created_at?: string | null;
+        };
+        Update: {
+          id?: string;
+          actor_id?: string | null;
+          actor_email?: string | null;
+          action?: string;
+          target_user_id?: string | null;
+          target_email?: string | null;
+          details?: Json | null;
           created_at?: string | null;
         };
         Relationships: [];

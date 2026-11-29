@@ -9,6 +9,7 @@ import {
   type ClassSelectOption,
   type SubjectSelectOption,
 } from "@/app/admin/users/actions";
+import { GroupedClassSelect } from "@/components/shared/GroupedClassSelect";
 
 interface TeacherAssignmentsModalProps {
   teacher: AdminUserRow | null;
@@ -48,7 +49,10 @@ export function TeacherAssignmentsModal({
 
   const filteredSubjects = useMemo(() => {
     if (!selectedClass?.grade_id) return [];
-    return subjectOptions.filter((s) => s.grade_id === selectedClass.grade_id);
+    const targetGradeId = selectedClass.grade_id;
+    return subjectOptions.filter((s) =>
+      s.assigned_grade_ids.includes(targetGradeId)
+    );
   }, [subjectOptions, selectedClass]);
 
   useEffect(() => {
@@ -57,8 +61,9 @@ export function TeacherAssignmentsModal({
       const defaultClass = classOptions[0];
       setClassId(defaultClass?.id ?? "");
       if (defaultClass?.grade_id) {
-        const firstSubject = subjectOptions.find(
-          (s) => s.grade_id === defaultClass.grade_id
+        const targetGradeId = defaultClass.grade_id;
+        const firstSubject = subjectOptions.find((s) =>
+          s.assigned_grade_ids.includes(targetGradeId)
         );
         setSubjectId(firstSubject?.id ?? "");
       } else {
@@ -78,7 +83,10 @@ export function TeacherAssignmentsModal({
       setSubjectId("");
       return;
     }
-    const matching = subjectOptions.find((s) => s.grade_id === cls.grade_id);
+    const targetGradeId = cls.grade_id;
+    const matching = subjectOptions.find((s) =>
+      s.assigned_grade_ids.includes(targetGradeId)
+    );
     setSubjectId(matching?.id ?? "");
   }
 
@@ -181,19 +189,15 @@ export function TeacherAssignmentsModal({
               <label className="block text-xs font-bold text-slate-700">
                 الفصل
               </label>
-              <select
+              <GroupedClassSelect
                 required
                 value={classId}
-                onChange={(e) => handleClassChange(e.target.value)}
+                onChange={handleClassChange}
+                classOptions={classOptions}
+                placeholder="اختر الفصل..."
+                showYear={false}
                 className="h-10 w-full rounded-xl border border-[#E2E8F0] bg-white px-3 text-xs font-medium text-slate-900 outline-none focus:border-[#1D4ED8]"
-              >
-                <option value="">اختر الفصل...</option>
-                {classOptions.map((cls) => (
-                  <option key={cls.id} value={cls.id}>
-                    {cls.grade_name} - {cls.name}
-                  </option>
-                ))}
-              </select>
+              />
             </div>
 
             <div className="space-y-1.5">
@@ -208,10 +212,11 @@ export function TeacherAssignmentsModal({
                 className="h-10 w-full rounded-xl border border-[#E2E8F0] bg-white px-3 text-xs font-medium text-slate-900 outline-none focus:border-[#1D4ED8] disabled:bg-slate-100"
               >
                 {filteredSubjects.length === 0 ? (
-                  <option value="">لا توجد مواد لهذا الصف</option>
+                  <option value="">لا توجد مواد مربوطة بهذا الصف</option>
                 ) : (
                   filteredSubjects.map((sub) => (
                     <option key={sub.id} value={sub.id}>
+                      {sub.code ? `[${sub.code}] ` : ""}
                       {sub.name}
                     </option>
                   ))

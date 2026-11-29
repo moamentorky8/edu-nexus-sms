@@ -24,25 +24,32 @@ import {
   type PermissionKey,
 } from "@/lib/security/permissions";
 import { createUserWithPermissionsSchema } from "@/lib/security/validation";
+import { GroupedClassSelect } from "@/components/shared/GroupedClassSelect";
 import type { UserRole } from "@/types/database";
 
 interface CreateUserModalProps {
   isOpen: boolean;
+  currentUserRole: UserRole;
   classOptions: ClassSelectOption[];
   studentOptions: StudentSelectOption[];
   onClose: () => void;
   onUserCreated: (user: AdminUserRow) => void;
 }
 
-const ROLE_OPTIONS: UserRole[] = ["admin", "teacher", "student", "parent"];
+const BASE_ROLE_OPTIONS: UserRole[] = ["admin", "teacher", "student", "parent"];
 
 export function CreateUserModal({
   isOpen,
+  currentUserRole,
   classOptions,
   studentOptions,
   onClose,
   onUserCreated,
 }: CreateUserModalProps) {
+  const roleOptions: UserRole[] =
+    currentUserRole === "super_admin"
+      ? ["super_admin", ...BASE_ROLE_OPTIONS]
+      : BASE_ROLE_OPTIONS;
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -276,7 +283,7 @@ export function CreateUserModal({
                 onChange={(e) => handleRoleChange(e.target.value as UserRole)}
                 className="h-11 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-sm font-medium text-slate-900 outline-none transition focus:border-[#1D4ED8] focus:ring-4 focus:ring-blue-700/10"
               >
-                {ROLE_OPTIONS.map((roleKey) => (
+                {roleOptions.map((roleKey) => (
                   <option key={roleKey} value={roleKey}>
                     {ROLE_LABELS_AR[roleKey]}
                   </option>
@@ -299,20 +306,13 @@ export function CreateUserModal({
                   الدراسي.
                 </p>
               ) : (
-                <select
+                <GroupedClassSelect
                   id="create-student-class"
                   required
                   value={classId}
-                  onChange={(e) => setClassId(e.target.value)}
-                  className="h-11 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-sm font-medium text-slate-900 outline-none focus:border-[#1D4ED8]"
-                >
-                  <option value="">اختر الفصل الدراسي...</option>
-                  {classOptions.map((cls) => (
-                    <option key={cls.id} value={cls.id}>
-                      {cls.label}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setClassId}
+                  classOptions={classOptions}
+                />
               )}
             </div>
           )}

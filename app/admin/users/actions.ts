@@ -5,9 +5,13 @@ import type { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
   UnauthorizedError,
+  requireAdmin,
   requirePermission,
+  requireSuperAdmin,
   type AdminContext,
 } from "@/lib/security/admin-guard";
+import { isSubjectAssignedToGrade } from "@/lib/academics/grade-subjects";
+import { recordAuditLog } from "@/lib/security/audit-log";
 import { PUBLIC_ERROR_MESSAGES, logServerError } from "@/lib/security/logger";
 import { type PermissionKey } from "@/lib/security/permissions";
 import { rateLimit } from "@/lib/security/rate-limit";
@@ -17,6 +21,7 @@ import {
   createUserWithPermissionsSchema,
   deleteUserOutputSchema,
   recordIdSchema,
+  toggleUserSuspensionSchema,
   updateParentStudentsSchema,
   updatePermissionsOutputSchema,
   updateStudentClassSchema,
@@ -39,8 +44,10 @@ export interface ClassSelectOption {
 
 export interface SubjectSelectOption {
   id: string;
+  code: string;
   name: string;
-  grade_id: string | null;
+  is_graded: boolean;
+  assigned_grade_ids: string[];
 }
 
 export interface StudentSelectOption {
@@ -141,6 +148,16 @@ export async function createUserAction(
       class_id,
       student_ids,
     } = parsed.data;
+
+    if (
+      role === "super_admin" &&
+      authCheck.admin.role !== "super_admin"
+    ) {
+      return {
+        ok: false,
+        error: "إنشاء حساب سوبر أدمن متاح فقط لحسابات السوبر أدمن",
+      };
+    }
 
     const supabaseAdmin = createAdminClient();
     const { data: createdAuth, error: authError } =
@@ -252,6 +269,7 @@ export async function createUserAction(
 
     const safeUser = validateOutput(adminUserRowSchema, {
       ...insertedProfile,
+      is_suspended: false,
       email: createdAuth.user.email ?? email,
       class_label: classLabel,
       linked_student_ids: linkedStudentIds,
@@ -259,7 +277,20 @@ export async function createUserAction(
       teacher_assignments: [],
     });
 
+    await recordAuditLog({
+      actorId: authCheck.admin.userId,
+      actorEmail: authCheck.admin.email,
+      action: "CREATE_USER",
+      targetUserId: safeUser.id,
+      targetEmail: safeUser.email,
+      details: {
+        full_name: safeUser.full_name,
+        role: safeUser.role,
+      },
+    });
+
     revalidatePath("/admin/users");
+    revalidatePath("/admin/audit-logs");
     revalidatePath("/admin");
 
     return { ok: true, data: safeUser };
@@ -509,7 +540,7 @@ export async function assignTeacherClassSubjectAction(input: {
         .single(),
       supabaseAdmin
         .from("subjects")
-        .select("id, name, grade_id")
+        .select("id, name")
         .eq("id", parsed.data.subjectId)
         .single(),
       supabaseAdmin
@@ -525,17 +556,19 @@ export async function assignTeacherClassSubjectAction(input: {
         .maybeSingle(),
     ]);
 
-    if (classRes.error || !classRes.data) {
+    if (classRes.error || !classRes.data || !classRes.data.grade_id) {
       return { ok: false, error: "الفصل المحدد غير موجود" };
     }
     if (subjectRes.error || !subjectRes.data) {
       return { ok: false, error: "المادة المحددة غير موجودة" };
     }
-    if (classRes.data.grade_id !== subjectRes.data.grade_id) {
-      return {
-        ok: false,
-        error: "المادة المختارة لا تنتمي إلى نفس الصف الدراسي الخاص بالفصل",
-      };
+    const gradeLinkCheck = await isSubjectAssignedToGrade(
+      supabaseAdmin,
+      classRes.data.grade_id,
+      parsed.data.subjectId
+    );
+    if (!gradeLinkCheck.ok) {
+      return { ok: false, error: gradeLinkCheck.error };
     }
     if (
       teacherRes.error ||
@@ -658,13 +691,146 @@ export async function removeTeacherClassSubjectAction(
   }
 }
 
+export async function toggleUserSuspensionAction(
+  userId: string,
+  isSuspended: boolean
+): Promise<ActionResult<{ userId: string; isSuspended: boolean }>> {
+  try {
+    let admin: AdminContext;
+    try {
+      admin = await requireAdmin();
+    } catch (error) {
+      if (error instanceof UnauthorizedError) {
+        return {
+          ok: false,
+          error:
+            error.statusCode === 403
+              ? PUBLIC_ERROR_MESSAGES.FORBIDDEN
+              : PUBLIC_ERROR_MESSAGES.UNAUTHORIZED,
+        };
+      }
+      throw error;
+    }
+
+    const rateResult = await rateLimit({
+      key: "admin_users_suspend",
+      identifier: admin.userId,
+      limit: 30,
+      windowMs: 60_000,
+    });
+
+    if (!rateResult.success) {
+      return { ok: false, error: PUBLIC_ERROR_MESSAGES.RATE_LIMITED };
+    }
+
+    const parsed = toggleUserSuspensionSchema.safeParse({
+      userId,
+      isSuspended,
+    });
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error:
+          parsed.error.issues[0]?.message ??
+          PUBLIC_ERROR_MESSAGES.VALIDATION_FAILED,
+      };
+    }
+
+    if (parsed.data.userId === admin.userId) {
+      return {
+        ok: false,
+        error: "لا يمكنك إيقاف حسابك الشخصي أثناء تسجيل الدخول",
+      };
+    }
+
+    const supabaseAdmin = createAdminClient();
+    const [targetProfileRes, targetAuthRes] = await Promise.all([
+      supabaseAdmin
+        .from("profiles")
+        .select("id, full_name, role")
+        .eq("id", parsed.data.userId)
+        .single(),
+      supabaseAdmin.auth.admin.getUserById(parsed.data.userId),
+    ]);
+
+    if (targetProfileRes.error || !targetProfileRes.data) {
+      return { ok: false, error: "المستخدم غير موجود" };
+    }
+
+    if (targetProfileRes.data.role === "super_admin") {
+      return {
+        ok: false,
+        error: "لا يمكن إيقاف حساب سوبر أدمن",
+      };
+    }
+
+    const { error: updateError } = await supabaseAdmin
+      .from("profiles")
+      .update({ is_suspended: parsed.data.isSuspended })
+      .eq("id", parsed.data.userId);
+
+    if (updateError) {
+      if (updateError.code === "42703") {
+        return {
+          ok: false,
+          error:
+            "عمود is_suspended غير موجود بعد في Supabase. يرجى تشغيل ملف الهجرة أولاً.",
+        };
+      }
+      logServerError("adminUsers.toggleSuspension", updateError, {
+        adminId: admin.userId,
+        targetUserId: parsed.data.userId,
+      });
+      return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+    }
+
+    await recordAuditLog({
+      actorId: admin.userId,
+      actorEmail: admin.email,
+      action: parsed.data.isSuspended ? "SUSPEND_USER" : "ACTIVATE_USER",
+      targetUserId: parsed.data.userId,
+      targetEmail: targetAuthRes.data?.user?.email ?? null,
+      details: {
+        full_name: targetProfileRes.data.full_name,
+        role: targetProfileRes.data.role,
+        is_suspended: parsed.data.isSuspended,
+      },
+    });
+
+    revalidatePath("/admin/users");
+    revalidatePath("/admin/audit-logs");
+
+    return {
+      ok: true,
+      data: {
+        userId: parsed.data.userId,
+        isSuspended: parsed.data.isSuspended,
+      },
+    };
+  } catch (error) {
+    logServerError("adminUsers.toggleUserSuspensionAction", error);
+    return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+  }
+}
+
 export async function deleteUserAction(
   userId: string
 ): Promise<ActionResult<{ userId: string }>> {
   try {
-    const authCheck = await assertAdminActionAccess();
-    if (!authCheck.ok) {
-      return authCheck;
+    let superAdmin: AdminContext;
+    try {
+      superAdmin = await requireSuperAdmin();
+    } catch (error) {
+      if (error instanceof UnauthorizedError) {
+        return {
+          ok: false,
+          error:
+            error.statusCode === 403
+              ? "صلاحية الحذف النهائي متاحة للسوبر أدمن فقط"
+              : PUBLIC_ERROR_MESSAGES.UNAUTHORIZED,
+        };
+      }
+      throw error;
     }
 
     const parsedId = userIdSchema.safeParse(userId);
@@ -677,7 +843,7 @@ export async function deleteUserAction(
       };
     }
 
-    if (parsedId.data === authCheck.admin.userId) {
+    if (parsedId.data === superAdmin.userId) {
       return {
         ok: false,
         error: "لا يمكنك حذف حسابك الشخصي أثناء تسجيل الدخول",
@@ -685,13 +851,26 @@ export async function deleteUserAction(
     }
 
     const supabaseAdmin = createAdminClient();
+    const { data: targetProfile } = await supabaseAdmin
+      .from("profiles")
+      .select("role")
+      .eq("id", parsedId.data)
+      .maybeSingle();
+
+    if (targetProfile?.role === "super_admin") {
+      return {
+        ok: false,
+        error: "لا يمكن حذف حساب سوبر أدمن",
+      };
+    }
+
     const { error: deleteError } = await supabaseAdmin.auth.admin.deleteUser(
       parsedId.data
     );
 
     if (deleteError) {
       logServerError("adminUsers.deleteAuthUser", deleteError, {
-        adminId: authCheck.admin.userId,
+        adminId: superAdmin.userId,
         targetUserId: parsedId.data,
       });
       return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
@@ -702,6 +881,7 @@ export async function deleteUserAction(
     });
 
     revalidatePath("/admin/users");
+    revalidatePath("/admin/audit-logs");
     revalidatePath("/admin");
 
     return { ok: true, data: safeOutput };

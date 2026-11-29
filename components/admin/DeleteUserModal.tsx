@@ -1,11 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertCircle, Loader2, Trash2, X } from "lucide-react";
-import {
-  deleteUserAction,
-  type AdminUserRow,
-} from "@/app/admin/users/actions";
+import { AlertCircle, AlertTriangle, Loader2, Trash2, X } from "lucide-react";
+import type { AdminUserRow } from "@/app/admin/users/actions";
 import { ROLE_LABELS_AR } from "@/lib/auth/roles";
 
 interface DeleteUserModalProps {
@@ -19,19 +16,23 @@ export function DeleteUserModal({
   onClose,
   onUserDeleted,
 }: DeleteUserModalProps) {
+  const [confirmText, setConfirmText] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
   useEffect(() => {
     setErrorMessage(null);
+    setConfirmText("");
   }, [user]);
 
   if (!user) {
     return null;
   }
 
+  const isConfirmed = confirmText.trim() === "DELETE";
+
   async function handleConfirmDelete() {
-    if (!user) {
+    if (!user || !isConfirmed) {
       return;
     }
 
@@ -39,13 +40,29 @@ export function DeleteUserModal({
     setIsDeleting(true);
 
     try {
-      const result = await deleteUserAction(user.id);
-      if (!result.ok) {
-        setErrorMessage(result.error);
+      const response = await fetch("/api/admin/users/delete", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          userId: user.id,
+          confirmation: confirmText.trim(),
+        }),
+      });
+
+      const payload = (await response.json().catch(() => null)) as {
+        ok?: boolean;
+        userId?: string;
+        error?: string;
+      } | null;
+
+      if (!response.ok || !payload?.ok) {
+        setErrorMessage(
+          payload?.error ?? "تعذر حذف الحساب، يرجى المحاولة لاحقاً"
+        );
         return;
       }
 
-      onUserDeleted(result.data.userId, user.full_name);
+      onUserDeleted(payload.userId ?? user.id, user.full_name);
       onClose();
     } catch {
       setErrorMessage("حدث خطأ غير متوقع، يرجى المحاولة لاحقاً");
@@ -72,10 +89,10 @@ export function DeleteUserModal({
                 id="delete-user-title"
                 className="text-base font-bold text-slate-900"
               >
-                تأكيد حذف المستخدم
+                حذف المستخدم نهائياً
               </h2>
               <p className="text-xs text-slate-500">
-                سيتم حذف الحساب نهائياً من النظام
+                إجراء خاص بالسوبر أدمن — لا يمكن التراجع عنه
               </p>
             </div>
           </div>
@@ -102,11 +119,41 @@ export function DeleteUserModal({
             </div>
           )}
 
-          <p className="text-sm leading-relaxed text-slate-600">
-            هل أنت متأكد من حذف حساب{" "}
-            <span className="font-bold text-slate-900">{user.full_name}</span> (
-            {ROLE_LABELS_AR[user.role]})؟ لا يمكن التراجع عن هذا الإجراء.
-          </p>
+          <div className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50/70 p-3.5 text-xs leading-relaxed text-rose-900">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+            <div>
+              <p className="font-bold">تحذير: حذف دائم وكامل للبيانات</p>
+              <p className="mt-0.5">
+                سيتم مسح حساب{" "}
+                <span className="font-bold">{user.full_name}</span> (
+                {ROLE_LABELS_AR[user.role]}) وسجلاته المرتبطة من النظام ومن
+                المصادقة نهائياً، وسيتم توثيق العملية في سجل التدقيق.
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="confirm-delete-input"
+              className="block text-xs font-bold text-slate-700"
+            >
+              اكتب كلمة{" "}
+              <code dir="ltr" className="rounded bg-rose-50 px-1.5 py-0.5 text-rose-700">
+                DELETE
+              </code>{" "}
+              للتأكيد
+            </label>
+            <input
+              id="confirm-delete-input"
+              type="text"
+              dir="ltr"
+              value={confirmText}
+              onChange={(e) => setConfirmText(e.target.value)}
+              placeholder="DELETE"
+              autoComplete="off"
+              className="h-10 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 text-left font-mono text-sm font-bold text-slate-900 outline-none focus:border-rose-500 focus:bg-white"
+            />
+          </div>
 
           <div className="flex items-center justify-end gap-3 border-t border-[#E2E8F0] pt-4">
             <button
@@ -120,8 +167,8 @@ export function DeleteUserModal({
             <button
               type="button"
               onClick={handleConfirmDelete}
-              disabled={isDeleting}
-              className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-60"
+              disabled={isDeleting || !isConfirmed}
+              className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {isDeleting ? (
                 <>
@@ -129,7 +176,7 @@ export function DeleteUserModal({
                   <span>جاري الحذف...</span>
                 </>
               ) : (
-                <span>حذف المستخدم</span>
+                <span>تأكيد الحذف النهائي</span>
               )}
             </button>
           </div>

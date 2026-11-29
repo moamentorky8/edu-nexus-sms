@@ -8,6 +8,7 @@ import {
   BookOpen,
   CalendarCheck,
   ClipboardList,
+  FileClock,
   FileText,
   GraduationCap,
   LayoutDashboard,
@@ -26,6 +27,7 @@ export type PortalNavIconName =
   | "academics"
   | "users"
   | "fees"
+  | "audit"
   | "warnings"
   | "attendance"
   | "lessons"
@@ -37,6 +39,7 @@ const ICON_MAP: Record<PortalNavIconName, LucideIcon> = {
   academics: BookOpen,
   users: Users,
   fees: Wallet,
+  audit: FileClock,
   warnings: AlertTriangle,
   attendance: CalendarCheck,
   lessons: FileText,

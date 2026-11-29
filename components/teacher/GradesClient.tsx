@@ -10,6 +10,7 @@ import {
   Save,
 } from "lucide-react";
 import { saveStudentGradesAction } from "@/app/teacher/grades/actions";
+import { ClassSubjectSelect } from "@/components/teacher/ClassSubjectSelect";
 import type {
   StudentOption,
   TeacherClassSubjectOption,
@@ -163,21 +164,11 @@ export function GradesClient({
           <label className="mb-1.5 block text-xs font-bold text-slate-600">
             اختر الفصل والمادة
           </label>
-          <select
+          <ClassSubjectSelect
             value={selectedClassSubjectId}
-            onChange={(e) => setSelectedClassSubjectId(e.target.value)}
-            className="h-11 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 text-sm font-semibold text-slate-900 outline-none focus:border-[#1D4ED8] focus:bg-white"
-          >
-            {classSubjects.length === 0 ? (
-              <option value="">لا توجد فصول ومواد مسندة لك</option>
-            ) : (
-              classSubjects.map((cs) => (
-                <option key={cs.id} value={cs.id}>
-                  {cs.label}
-                </option>
-              ))
-            )}
-          </select>
+            onChange={setSelectedClassSubjectId}
+            classSubjects={classSubjects}
+          />
         </div>
       </div>
 
@@ -209,10 +200,23 @@ export function GradesClient({
           className="space-y-5 rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-sm"
         >
           {selectedClassSubject && (
-            <div className="flex items-center justify-between">
-              <span className="rounded-lg bg-amber-50 px-3 py-1 text-xs font-bold text-amber-800">
-                {selectedClassSubject.label}
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-lg bg-amber-50 px-3 py-1 text-xs font-bold text-amber-800">
+                  {selectedClassSubject.label}
+                </span>
+                <span
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-bold ${
+                    selectedClassSubject.isGraded
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                      : "border-slate-200 bg-slate-100 text-slate-600"
+                  }`}
+                >
+                  {selectedClassSubject.isGraded
+                    ? "Graded • مضافة للمجموع"
+                    : "Non-Graded • غير مضافة للمجموع"}
+                </span>
+              </div>
               <span className="text-xs font-medium text-slate-500">
                 عدد الطلاب: {classStudents.length}
               </span>

@@ -1,6 +1,10 @@
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import {
+  fetchGradeSubjectPairs,
+  isSubjectAssignedToGrade,
+} from "@/lib/academics/grade-subjects";
+import {
   UnauthorizedError,
   requirePermission,
   type AuthenticatedProfile,
@@ -8,6 +12,8 @@ import {
 import { PUBLIC_ERROR_MESSAGES, logServerError } from "@/lib/security/logger";
 import type { PermissionKey } from "@/lib/security/permissions";
 import { rateLimit } from "@/lib/security/rate-limit";
+import { isAdminRole } from "@/lib/auth/roles";
+import { compareClassesNaturally } from "@/lib/utils/academics";
 import type { UserRole } from "@/types/database";
 
 export interface TeacherClassSubjectOption {
@@ -16,6 +22,8 @@ export interface TeacherClassSubjectOption {
   className: string;
   gradeName: string;
   subjectName: string;
+  subjectCode: string;
+  isGraded: boolean;
   label: string;
 }
 
@@ -72,10 +80,10 @@ export async function assertTeacherOwnsClassSubject(
   const supabase = await createClient();
   let query = supabase
     .from("class_subjects")
-    .select("id, teacher_id")
+    .select("id, teacher_id, subject_id, classes(grade_id)")
     .eq("id", classSubjectId);
 
-  if (user.role !== "admin") {
+  if (!isAdminRole(user.role)) {
     query = query.eq("teacher_id", user.userId);
   }
 
@@ -86,6 +94,18 @@ export async function assertTeacherOwnsClassSubject(
       ok: false,
       error: "غير مصرح لك بالوصول إلى هذا الفصل أو المادة",
     };
+  }
+
+  const classRel = unwrapRel(data.classes);
+  if (classRel?.grade_id && data.subject_id) {
+    const gradeLinkCheck = await isSubjectAssignedToGrade(
+      supabase,
+      classRel.grade_id,
+      data.subject_id
+    );
+    if (!gradeLinkCheck.ok) {
+      return { ok: false, error: gradeLinkCheck.error };
+    }
   }
 
   return { ok: true };
@@ -99,14 +119,17 @@ export async function fetchTeacherClassSubjects(
   let query = supabase
     .from("class_subjects")
     .select(
-      "id, class_id, teacher_id, classes(id, name, grades(id, name)), subjects(id, name)"
+      "id, class_id, subject_id, teacher_id, classes(id, name, grade_id, grades(id, name)), subjects(id, code, name, is_graded)"
     );
 
-  if (role !== "admin") {
+  if (!isAdminRole(role)) {
     query = query.eq("teacher_id", userId);
   }
 
-  const { data, error } = await query;
+  const [{ data, error }, gradeSubjects] = await Promise.all([
+    query,
+    fetchGradeSubjectPairs(supabase),
+  ]);
 
   if (error) {
     logServerError("teacherQueries.classSubjects", error, { userId });
@@ -124,8 +147,22 @@ export async function fetchTeacherClassSubjects(
       continue;
     }
 
+    if (
+      gradeSubjects.available &&
+      classObj.grade_id &&
+      !gradeSubjects.pairs.has(`${classObj.grade_id}:${subjectObj.id}`)
+    ) {
+      continue;
+    }
+
     const gradeName = gradeObj?.name ?? "";
-    const classTitle = gradeName ? `${gradeName} - ${classObj.name}` : classObj.name;
+    const classTitle = gradeName
+      ? `${gradeName} — ${classObj.name}`
+      : classObj.name;
+    const subjectCode = subjectObj.code ?? "";
+    const subjectDisplay = subjectCode
+      ? `[${subjectCode}] ${subjectObj.name}`
+      : subjectObj.name;
 
     mapped.push({
       id: row.id,
@@ -133,11 +170,21 @@ export async function fetchTeacherClassSubjects(
       className: classObj.name,
       gradeName,
       subjectName: subjectObj.name,
-      label: `${subjectObj.name} — ${classTitle}`,
+      subjectCode,
+      isGraded: subjectObj.is_graded ?? true,
+      label: `${classTitle} | ${subjectDisplay}`,
     });
   }
 
-  return mapped;
+  return mapped.sort((a, b) => {
+    const clsCmp = compareClassesNaturally(
+      { gradeName: a.gradeName, className: a.className },
+      { gradeName: b.gradeName, className: b.className }
+    );
+    return clsCmp !== 0
+      ? clsCmp
+      : a.subjectName.localeCompare(b.subjectName, "en");
+  });
 }
 
 export async function fetchStudentsList(

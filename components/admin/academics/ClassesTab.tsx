@@ -1,14 +1,21 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Loader2, Plus, Trash2 } from "lucide-react";
 import { createClass } from "@/app/admin/academics/actions";
+import { StageFilterPills } from "@/components/admin/academics/StageFilterPills";
 import type {
   AcademicYearItem,
   ClassItem,
   FeedbackMessage,
   GradeItem,
 } from "@/lib/admin/academics-types";
+import {
+  getGradeStage,
+  groupItemsByStage,
+  suggestClassPlaceholder,
+  type StageFilterKey,
+} from "@/lib/utils/academics";
 
 interface ClassesTabProps {
   classes: ClassItem[];
@@ -32,6 +39,7 @@ export function ClassesTab({
   const [academicYearId, setAcademicYearId] = useState(
     years.find((y) => y.is_active)?.id ?? years[0]?.id ?? ""
   );
+  const [stageFilter, setStageFilter] = useState<StageFilterKey>("all");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
@@ -45,6 +53,61 @@ export function ClassesTab({
       setAcademicYearId(years.find((y) => y.is_active)?.id ?? years[0]?.id ?? "");
     }
   }, [years, academicYearId]);
+
+  const gradeGroups = useMemo(
+    () => groupItemsByStage(grades, (g) => g.name),
+    [grades]
+  );
+
+  const selectedGrade = useMemo(
+    () => grades.find((g) => g.id === gradeId),
+    [grades, gradeId]
+  );
+
+  const stageCounts = useMemo(() => {
+    const counts: Record<StageFilterKey, number> = {
+      all: classes.length,
+      primary: 0,
+      prep: 0,
+      secondary: 0,
+    };
+    for (const cls of classes) {
+      const stage = getGradeStage(cls.grade_name);
+      if (stage !== "other") counts[stage] += 1;
+    }
+    return counts;
+  }, [classes]);
+
+  const filteredClasses = useMemo(() => {
+    if (stageFilter === "all") return classes;
+    return classes.filter((cls) => getGradeStage(cls.grade_name) === stageFilter);
+  }, [classes, stageFilter]);
+
+  const groupedClasses = useMemo(() => {
+    const stageBuckets = groupItemsByStage(
+      filteredClasses,
+      (cls) => cls.grade_name
+    );
+
+    return stageBuckets.map((stageBucket) => {
+      const byGradeMap = new Map<string, ClassItem[]>();
+      for (const cls of stageBucket.items) {
+        const list = byGradeMap.get(cls.grade_name) ?? [];
+        list.push(cls);
+        byGradeMap.set(cls.grade_name, list);
+      }
+
+      return {
+        ...stageBucket,
+        gradeEntries: Array.from(byGradeMap.entries()).map(
+          ([gradeName, items]) => ({
+            gradeName,
+            items,
+          })
+        ),
+      };
+    });
+  }, [filteredClasses]);
 
   async function handleAdd(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -75,20 +138,6 @@ export function ClassesTab({
       >
         <div className="space-y-1.5">
           <label className="block text-xs font-bold text-slate-700">
-            اسم الفصل
-          </label>
-          <input
-            type="text"
-            required
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="مثال: 1/أ"
-            className="h-10 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-sm text-slate-900 outline-none focus:border-[#1D4ED8]"
-          />
-        </div>
-
-        <div className="space-y-1.5">
-          <label className="block text-xs font-bold text-slate-700">
             الصف الدراسي
           </label>
           <select
@@ -98,12 +147,31 @@ export function ClassesTab({
             className="h-10 w-full rounded-xl border border-[#E2E8F0] bg-white px-3 text-sm text-slate-900 outline-none focus:border-[#1D4ED8]"
           >
             <option value="">اختر الصف...</option>
-            {grades.map((grade) => (
-              <option key={grade.id} value={grade.id}>
-                {grade.name}
-              </option>
+            {gradeGroups.map((group) => (
+              <optgroup key={group.stageKey} label={group.stageLabel}>
+                {group.items.map((grade) => (
+                  <option key={grade.id} value={grade.id}>
+                    {grade.name}
+                  </option>
+                ))}
+              </optgroup>
             ))}
           </select>
+        </div>
+
+        <div className="space-y-1.5">
+          <label className="block text-xs font-bold text-slate-700">
+            اسم الفصل
+          </label>
+          <input
+            type="text"
+            dir="ltr"
+            required
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder={suggestClassPlaceholder(selectedGrade?.name)}
+            className="h-10 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-left text-sm text-slate-900 outline-none focus:border-[#1D4ED8]"
+          />
         </div>
 
         <div className="space-y-1.5">
@@ -145,57 +213,91 @@ export function ClassesTab({
         </div>
       )}
 
-      <div className="overflow-x-auto rounded-xl border border-[#E2E8F0]">
-        <table className="w-full min-w-[580px] text-right text-sm">
-          <thead className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-xs font-bold text-slate-500">
-            <tr>
-              <th className="px-4 py-3">اسم الفصل</th>
-              <th className="px-4 py-3">الصف الدراسي</th>
-              <th className="px-4 py-3">السنة الدراسية</th>
-              <th className="px-4 py-3 text-left">الإجراءات</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[#E2E8F0] bg-white">
-            {classes.length === 0 ? (
-              <tr>
-                <td
-                  colSpan={4}
-                  className="px-4 py-8 text-center text-sm text-slate-500"
-                >
-                  لا توجد فصول دراسية مسجلة بعد.
-                </td>
-              </tr>
-            ) : (
-              classes.map((cls) => (
-                <tr key={cls.id} className="hover:bg-[#F8FAFC]/70">
-                  <td className="px-4 py-3 font-bold text-slate-900">
-                    {cls.name}
-                  </td>
-                  <td className="px-4 py-3 text-slate-700">{cls.grade_name}</td>
-                  <td className="px-4 py-3 text-slate-600">
-                    {cls.academic_year_name}
-                  </td>
-                  <td className="px-4 py-3 text-left">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onRequestDelete({
-                          id: cls.id,
-                          label: `${cls.name} (${cls.grade_name})`,
-                        })
-                      }
-                      className="inline-flex items-center gap-1 rounded-xl border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-semibold text-rose-600 transition hover:border-rose-200 hover:bg-rose-50"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      <span>حذف</span>
-                    </button>
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+      <StageFilterPills
+        value={stageFilter}
+        onChange={setStageFilter}
+        counts={stageCounts}
+      />
+
+      {groupedClasses.length === 0 ? (
+        <div className="rounded-xl border border-[#E2E8F0] bg-white p-8 text-center text-sm text-slate-500">
+          لا توجد فصول دراسية مطابقة لهذا الفلتر.
+        </div>
+      ) : (
+        <div className="space-y-6">
+          {groupedClasses.map((stageGroup) => (
+            <div
+              key={stageGroup.stageKey}
+              className="space-y-3 rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC]/60 p-4"
+            >
+              <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-2.5">
+                <h3 className="text-sm font-bold text-slate-900">
+                  {stageGroup.stageLabel}
+                </h3>
+                <span className="rounded-lg bg-white px-2.5 py-0.5 text-xs font-bold text-[#1D4ED8] shadow-xs">
+                  {stageGroup.items.length} فصل
+                </span>
+              </div>
+
+              <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                {stageGroup.gradeEntries.map(({ gradeName, items }) => (
+                  <div
+                    key={gradeName}
+                    className="space-y-2.5 rounded-xl border border-[#E2E8F0] bg-white p-3.5 shadow-xs"
+                  >
+                    <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-2">
+                      <span
+                        dir="ltr"
+                        className="rounded-md bg-blue-50 px-2.5 py-0.5 text-xs font-bold text-[#1D4ED8]"
+                      >
+                        {gradeName}
+                      </span>
+                      <span className="text-[11px] font-semibold text-slate-400">
+                        {items.length} فصول
+                      </span>
+                    </div>
+
+                    <div className="space-y-2">
+                      {items.map((cls) => (
+                        <div
+                          key={cls.id}
+                          className="flex items-center justify-between rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span
+                              dir="ltr"
+                              className="rounded-md bg-white px-2 py-0.5 text-xs font-bold text-slate-900 ring-1 ring-slate-200"
+                            >
+                              {cls.name}
+                            </span>
+                            <span className="text-[11px] text-slate-500">
+                              {cls.academic_year_name}
+                            </span>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onRequestDelete({
+                                id: cls.id,
+                                label: `${cls.name} (${cls.grade_name})`,
+                              })
+                            }
+                            aria-label={`حذف ${cls.name}`}
+                            className="rounded-lg p-1.5 text-rose-600 transition hover:bg-rose-50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

@@ -1,7 +1,11 @@
 import "server-only";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { ROLE_DASHBOARD_PATHS, isUserRole } from "@/lib/auth/roles";
+import {
+  ROLE_DASHBOARD_PATHS,
+  isAdminRole,
+  isUserRole,
+} from "@/lib/auth/roles";
 import { logServerError } from "@/lib/security/logger";
 import {
   hasPermission,
@@ -35,6 +39,7 @@ export interface AuthenticatedProfile {
   email: string | null;
   fullName: string;
   role: UserRole;
+  isSuspended: boolean;
   permissions: PermissionKey[];
 }
 
@@ -55,13 +60,39 @@ async function fetchAuthenticatedProfile(): Promise<AuthenticatedProfile> {
     throw new UnauthorizedError("Unauthorized", "/login", 401);
   }
 
-  const { data: profile, error: profileError } = await supabase
+  let profileData: unknown = null;
+  let profileError: { code?: string; message?: string } | null = null;
+
+  const withSuspendedRes = await supabase
     .from("profiles")
-    .select("id, full_name, role, permissions")
+    .select("id, full_name, role, permissions, is_suspended")
     .eq("id", user.id)
     .single();
 
-  if (profileError || !profile || !isUserRole(profile.role)) {
+  if (withSuspendedRes.error?.code === "42703") {
+    const fallbackRes = await supabase
+      .from("profiles")
+      .select("id, full_name, role, permissions")
+      .eq("id", user.id)
+      .single();
+    profileData = fallbackRes.data
+      ? { ...fallbackRes.data, is_suspended: false }
+      : null;
+    profileError = fallbackRes.error;
+  } else {
+    profileData = withSuspendedRes.data;
+    profileError = withSuspendedRes.error;
+  }
+
+  const rawProfile = profileData as {
+    id?: string;
+    full_name?: string;
+    role?: string;
+    permissions?: string[] | null;
+    is_suspended?: boolean | null;
+  } | null;
+
+  if (profileError || !rawProfile || !isUserRole(rawProfile.role)) {
     if (profileError) {
       logServerError("authGuard.profileLookup", profileError, {
         userId: user.id,
@@ -70,13 +101,18 @@ async function fetchAuthenticatedProfile(): Promise<AuthenticatedProfile> {
     throw new UnauthorizedError("Unauthorized", "/login", 401);
   }
 
-  const safeProfile = validateOutput(adminSessionProfileSchema, profile);
+  const safeProfile = validateOutput(adminSessionProfileSchema, rawProfile);
+
+  if (safeProfile.is_suspended) {
+    throw new UnauthorizedError("Suspended", "/suspended", 403);
+  }
 
   return {
     userId: safeProfile.id,
     email: user.email ?? null,
     fullName: safeProfile.full_name,
     role: safeProfile.role,
+    isSuspended: safeProfile.is_suspended,
     permissions: safeProfile.permissions,
   };
 }
@@ -84,9 +120,23 @@ async function fetchAuthenticatedProfile(): Promise<AuthenticatedProfile> {
 export async function requireAdmin(): Promise<AuthenticatedProfile> {
   const profile = await fetchAuthenticatedProfile();
 
-  if (profile.role !== "admin") {
+  if (!isAdminRole(profile.role)) {
     throw new UnauthorizedError(
       "Unauthorized",
+      ROLE_DASHBOARD_PATHS[profile.role],
+      403
+    );
+  }
+
+  return profile;
+}
+
+export async function requireSuperAdmin(): Promise<AuthenticatedProfile> {
+  const profile = await fetchAuthenticatedProfile();
+
+  if (profile.role !== "super_admin") {
+    throw new UnauthorizedError(
+      "Forbidden",
       ROLE_DASHBOARD_PATHS[profile.role],
       403
     );
@@ -100,7 +150,7 @@ export async function requirePermission(
 ): Promise<AuthenticatedProfile> {
   const profile = await fetchAuthenticatedProfile();
 
-  if (profile.role === "admin") {
+  if (isAdminRole(profile.role)) {
     return profile;
   }
 
@@ -123,7 +173,7 @@ export async function requireAnyPermission(
 ): Promise<AuthenticatedProfile> {
   const profile = await fetchAuthenticatedProfile();
 
-  if (profile.role === "admin") {
+  if (isAdminRole(profile.role)) {
     return profile;
   }
 
@@ -147,7 +197,11 @@ export async function requireRoleAccess(
 ): Promise<AuthenticatedProfile> {
   const profile = await fetchAuthenticatedProfile();
 
-  if (!allowedRoles.includes(profile.role)) {
+  const normalizedAllowed = allowedRoles.includes("admin")
+    ? Array.from(new Set<UserRole>([...allowedRoles, "super_admin"]))
+    : allowedRoles;
+
+  if (!normalizedAllowed.includes(profile.role)) {
     throw new UnauthorizedError(
       "Unauthorized",
       ROLE_DASHBOARD_PATHS[profile.role],
@@ -161,6 +215,17 @@ export async function requireRoleAccess(
 export async function requireAdminOrRedirect(): Promise<AuthenticatedProfile> {
   try {
     return await requireAdmin();
+  } catch (error) {
+    if (error instanceof UnauthorizedError) {
+      redirect(error.redirectTo);
+    }
+    throw error;
+  }
+}
+
+export async function requireSuperAdminOrRedirect(): Promise<AuthenticatedProfile> {
+  try {
+    return await requireSuperAdmin();
   } catch (error) {
     if (error instanceof UnauthorizedError) {
       redirect(error.redirectTo);

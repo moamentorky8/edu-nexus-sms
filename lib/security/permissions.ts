@@ -41,6 +41,7 @@ export const PERMISSION_LABELS: Record<PermissionKey, string> = {
 };
 
 export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, PermissionKey[]> = {
+  super_admin: [...PERMISSION_KEYS],
   admin: [...PERMISSION_KEYS],
   teacher: [
     "manage_grades",
@@ -80,7 +81,7 @@ export function hasPermission(
   userPermissions: readonly string[] | null | undefined,
   permission: PermissionKey
 ): boolean {
-  if (userRole === "admin") {
+  if (userRole === "admin" || userRole === "super_admin") {
     return true;
   }
   if (!Array.isArray(userPermissions)) {

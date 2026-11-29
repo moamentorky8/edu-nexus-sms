@@ -9,6 +9,7 @@ import {
   type ClassSelectOption,
   type StudentSelectOption,
 } from "@/app/admin/users/actions";
+import { GroupedClassSelect } from "@/components/shared/GroupedClassSelect";
 
 interface EditUserRelationsModalProps {
   user: AdminUserRow | null;
@@ -164,19 +165,12 @@ export function EditUserRelationsModal({
               <label className="block text-sm font-semibold text-slate-700">
                 الفصل الدراسي
               </label>
-              <select
+              <GroupedClassSelect
                 required
                 value={classId}
-                onChange={(e) => setClassId(e.target.value)}
-                className="h-11 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-sm font-medium text-slate-900 outline-none focus:border-[#1D4ED8]"
-              >
-                <option value="">اختر الفصل الدراسي...</option>
-                {classOptions.map((cls) => (
-                  <option key={cls.id} value={cls.id}>
-                    {cls.label}
-                  </option>
-                ))}
-              </select>
+                onChange={setClassId}
+                classOptions={classOptions}
+              />
             </div>
           ) : (
             <div className="space-y-3">

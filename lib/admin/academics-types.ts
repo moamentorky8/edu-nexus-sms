@@ -1,3 +1,6 @@
+export type SubjectStage = "All" | "Primary" | "Preparatory" | "Secondary";
+export type SubjectTrack = "General" | "Science" | "Arts";
+
 export interface AcademicYearItem {
   id: string;
   name: string;
@@ -20,9 +23,18 @@ export interface ClassItem {
 
 export interface SubjectItem {
   id: string;
+  code: string;
   name: string;
-  grade_id: string | null;
-  grade_name: string;
+  stage: SubjectStage;
+  track: SubjectTrack;
+  is_graded: boolean;
+  grade_ids: string[];
+}
+
+export interface GradeSubjectLinkItem {
+  id: string;
+  grade_id: string;
+  subject_id: string;
 }
 
 export interface ClassSubjectItem {
@@ -33,6 +45,8 @@ export interface ClassSubjectItem {
   class_name: string;
   grade_name: string;
   subject_name: string;
+  subject_code: string;
+  is_graded: boolean;
   teacher_name: string;
 }
 

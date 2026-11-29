@@ -4,10 +4,12 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
+  AlertTriangle,
   BookOpen,
   Calendar,
   CheckCircle2,
   Layers,
+  Link2,
   School,
   UserCheck,
   X,
@@ -25,6 +27,7 @@ import { ClassesTab } from "@/components/admin/academics/ClassesTab";
 import { ClassSubjectsTab } from "@/components/admin/academics/ClassSubjectsTab";
 import { ConfirmDeleteModal } from "@/components/admin/academics/ConfirmDeleteModal";
 import { GradesTab } from "@/components/admin/academics/GradesTab";
+import { GradeSubjectsTab } from "@/components/admin/academics/GradeSubjectsTab";
 import { SubjectsTab } from "@/components/admin/academics/SubjectsTab";
 import type {
   AcademicYearItem,
@@ -36,7 +39,20 @@ import type {
   TeacherOption,
 } from "@/lib/admin/academics-types";
 
-type TabKey = "years" | "grades" | "classes" | "subjects" | "assignments";
+type TabKey =
+  | "years"
+  | "grades"
+  | "classes"
+  | "subjects"
+  | "grade-subjects"
+  | "assignments";
+
+type DeletableTabKey =
+  | "years"
+  | "grades"
+  | "classes"
+  | "subjects"
+  | "assignments";
 
 interface AcademicsClientProps {
   years: AcademicYearItem[];
@@ -45,6 +61,7 @@ interface AcademicsClientProps {
   subjects: SubjectItem[];
   classSubjects: ClassSubjectItem[];
   teachers: TeacherOption[];
+  gradeSubjectsAvailable: boolean;
 }
 
 export function AcademicsClient({
@@ -54,12 +71,13 @@ export function AcademicsClient({
   subjects,
   classSubjects,
   teachers,
+  gradeSubjectsAvailable,
 }: AcademicsClientProps) {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<TabKey>("years");
+  const [activeTab, setActiveTab] = useState<TabKey>("subjects");
   const [feedback, setFeedback] = useState<FeedbackMessage | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{
-    tab: TabKey;
+    tab: DeletableTabKey;
     id: string;
     label: string;
   } | null>(null);
@@ -70,6 +88,11 @@ export function AcademicsClient({
     const timer = setTimeout(() => setFeedback(null), 4500);
     return () => clearTimeout(timer);
   }, [feedback]);
+
+  const linkedPairsCount = subjects.reduce(
+    (sum, subject) => sum + subject.grade_ids.length,
+    0
+  );
 
   const tabs: ReadonlyArray<{
     key: TabKey;
@@ -100,6 +123,12 @@ export function AcademicsClient({
       label: "المواد الدراسية",
       count: subjects.length,
       icon: BookOpen,
+    },
+    {
+      key: "grade-subjects",
+      label: "مواد الصفوف",
+      count: linkedPairsCount,
+      icon: Link2,
     },
     {
       key: "assignments",
@@ -138,6 +167,28 @@ export function AcademicsClient({
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
+      {!gradeSubjectsAvailable && (
+        <div className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900 shadow-sm">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+          <div className="space-y-1">
+            <p>
+              جدول الربط{" "}
+              <code dir="ltr" className="rounded bg-amber-100 px-1.5 py-0.5">
+                grade_subjects
+              </code>{" "}
+              غير موجود في قاعدة بيانات Supabase بعد.
+            </p>
+            <p className="font-normal text-amber-800">
+              لتفعيل ربط المواد بالصفوف، قم بتشغيل محتوى الملف{" "}
+              <code dir="ltr" className="rounded bg-amber-100 px-1.5 py-0.5">
+                supabase/migrations/20261129000008_grade_subjects.sql
+              </code>{" "}
+              في Supabase SQL Editor.
+            </p>
+          </div>
+        </div>
+      )}
+
       {feedback && (
         <div
           role="status"
@@ -174,7 +225,8 @@ export function AcademicsClient({
           <div>
             <h2 className="text-xl font-bold text-slate-900">الهيكل الدراسي</h2>
             <p className="text-sm text-slate-500">
-              إدارة السنين الدراسية، الصفوف، الفصول، المواد، وتوزيع المدرسين
+              إدارة السنين الدراسية، الصفوف، الفصول، المواد، ربط مواد الصفوف،
+              وتوزيع المدرسين
             </p>
           </div>
         </div>
@@ -255,6 +307,16 @@ export function AcademicsClient({
             onRequestDelete={(item) =>
               setPendingDelete({ tab: "subjects", ...item })
             }
+            onNavigateGradeSubjects={() => setActiveTab("grade-subjects")}
+          />
+        )}
+
+        {activeTab === "grade-subjects" && (
+          <GradeSubjectsTab
+            grades={grades}
+            subjects={subjects}
+            onNotify={setFeedback}
+            onSuccessRefresh={() => router.refresh()}
           />
         )}
 
@@ -269,6 +331,7 @@ export function AcademicsClient({
             onRequestDelete={(item) =>
               setPendingDelete({ tab: "assignments", ...item })
             }
+            onNavigateGradeSubjects={() => setActiveTab("grade-subjects")}
           />
         )}
       </div>

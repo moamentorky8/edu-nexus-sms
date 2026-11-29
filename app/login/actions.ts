@@ -72,11 +72,29 @@ export async function loginAction(input: {
     }
 
     const adminSupabase = createAdminClient();
-    const { data: profile, error: profileError } = await adminSupabase
+    let profile: { role: string; is_suspended?: boolean | null } | null = null;
+    let profileError: { code?: string; message?: string } | null = null;
+
+    const profileRes = await adminSupabase
       .from("profiles")
-      .select("role")
+      .select("role, is_suspended")
       .eq("id", data.user.id)
       .single();
+
+    if (profileRes.error?.code === "42703") {
+      const fallbackRes = await adminSupabase
+        .from("profiles")
+        .select("role")
+        .eq("id", data.user.id)
+        .single();
+      profile = fallbackRes.data
+        ? { ...fallbackRes.data, is_suspended: false }
+        : null;
+      profileError = fallbackRes.error;
+    } else {
+      profile = profileRes.data;
+      profileError = profileRes.error;
+    }
 
     if (profileError || !profile || !isUserRole(profile.role)) {
       if (profileError) {
@@ -91,8 +109,12 @@ export async function loginAction(input: {
       };
     }
 
+    const targetRedirect = profile.is_suspended
+      ? "/suspended"
+      : ROLE_DASHBOARD_PATHS[profile.role];
+
     const safeOutput = validateOutput(loginRedirectSchema, {
-      redirectTo: ROLE_DASHBOARD_PATHS[profile.role],
+      redirectTo: targetRedirect,
     });
 
     return {

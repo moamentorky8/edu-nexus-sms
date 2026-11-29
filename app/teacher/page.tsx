@@ -12,6 +12,7 @@ import {
   Wallet,
   type LucideIcon,
 } from "lucide-react";
+import { isAdminRole } from "@/lib/auth/roles";
 import { requireRoleAccessOrRedirect } from "@/lib/security/admin-guard";
 import {
   PERMISSION_KEYS,
@@ -101,12 +102,16 @@ const TEACHER_MODULES: readonly QuickModuleCard[] = [
 export default async function TeacherDashboardPage() {
   const user = await requireRoleAccessOrRedirect(["teacher", "admin"]);
 
-  const activePermissions =
-    user.role === "admin" ? [...PERMISSION_KEYS] : user.permissions;
+  const activePermissions = isAdminRole(user.role)
+    ? [...PERMISSION_KEYS]
+    : user.permissions;
 
-  const grantedModules = TEACHER_MODULES.filter((mod) =>
-    hasPermission(user.role, user.permissions, mod.permission)
-  );
+  const grantedModules = TEACHER_MODULES.filter((mod) => {
+    if (mod.permission === "manage_fees" && !isAdminRole(user.role)) {
+      return false;
+    }
+    return hasPermission(user.role, user.permissions, mod.permission);
+  });
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">

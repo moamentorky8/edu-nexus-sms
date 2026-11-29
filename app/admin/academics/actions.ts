@@ -7,6 +7,10 @@ import {
   requirePermission,
   type AuthenticatedProfile,
 } from "@/lib/security/admin-guard";
+import {
+  isMissingGradeSubjectsTableError,
+  isSubjectAssignedToGrade,
+} from "@/lib/academics/grade-subjects";
 import { PUBLIC_ERROR_MESSAGES, logServerError } from "@/lib/security/logger";
 import { rateLimit } from "@/lib/security/rate-limit";
 import {
@@ -16,8 +20,11 @@ import {
   createGradeSchema,
   createSubjectSchema,
   recordIdSchema,
+  syncGradeSubjectsSchema,
   toggleAcademicYearSchema,
+  updateSubjectSchema,
 } from "@/lib/security/validation";
+import type { SubjectStage, SubjectTrack } from "@/lib/admin/academics-types";
 
 type ActionResult<T = null> =
   | { ok: true; data?: T }
@@ -308,10 +315,25 @@ export async function deleteClass(id: string): Promise<ActionResult> {
   }
 }
 
+function revalidateAcademicConsumers() {
+  revalidatePath("/admin/academics");
+  revalidatePath("/admin/users");
+  revalidatePath("/teacher");
+  revalidatePath("/teacher/assignments");
+  revalidatePath("/teacher/lessons");
+  revalidatePath("/teacher/attendance");
+  revalidatePath("/teacher/grades");
+  revalidatePath("/student");
+}
+
 export async function createSubject(input: {
+  code: string;
   name: string;
-  grade_id: string;
-}): Promise<ActionResult> {
+  stage: SubjectStage;
+  track: SubjectTrack;
+  is_graded: boolean;
+  grade_ids?: string[];
+}): Promise<ActionResult<{ id: string }>> {
   try {
     const auth = await assertAcademicsAccess();
     if (!auth.ok) return auth;
@@ -327,22 +349,119 @@ export async function createSubject(input: {
     }
 
     const supabase = await createClient();
-    const { error } = await supabase.from("subjects").insert({
-      name: parsed.data.name,
-      grade_id: parsed.data.grade_id,
-    });
 
-    if (error) {
+    const { data: duplicateCode } = await supabase
+      .from("subjects")
+      .select("id")
+      .ilike("code", parsed.data.code)
+      .maybeSingle();
+
+    if (duplicateCode) {
+      return { ok: false, error: "كود المادة مستخدم بالفعل، يرجى اختيار كود آخر" };
+    }
+
+    const { data: insertedSubject, error } = await supabase
+      .from("subjects")
+      .insert({
+        code: parsed.data.code,
+        name: parsed.data.name,
+        stage: parsed.data.stage,
+        track: parsed.data.track,
+        is_graded: parsed.data.is_graded,
+        grade_id: null,
+      })
+      .select("id")
+      .single();
+
+    if (error || !insertedSubject) {
       logServerError("academics.createSubject", error, {
         userId: auth.user.userId,
       });
       return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
     }
 
-    revalidatePath("/admin/academics");
-    return { ok: true };
+    if (parsed.data.grade_ids.length > 0) {
+      const { error: linkError } = await supabase.from("grade_subjects").insert(
+        parsed.data.grade_ids.map((gradeId) => ({
+          grade_id: gradeId,
+          subject_id: insertedSubject.id,
+        }))
+      );
+
+      if (linkError && !isMissingGradeSubjectsTableError(linkError)) {
+        logServerError("academics.createSubject.linkGrades", linkError, {
+          userId: auth.user.userId,
+          subjectId: insertedSubject.id,
+        });
+      }
+    }
+
+    revalidateAcademicConsumers();
+    return { ok: true, data: { id: insertedSubject.id } };
   } catch (error) {
     logServerError("academics.createSubject.unexpected", error);
+    return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+  }
+}
+
+export async function updateSubject(input: {
+  id: string;
+  code: string;
+  name: string;
+  stage: SubjectStage;
+  track: SubjectTrack;
+  is_graded: boolean;
+}): Promise<ActionResult> {
+  try {
+    const auth = await assertAcademicsAccess();
+    if (!auth.ok) return auth;
+
+    const parsed = updateSubjectSchema.safeParse(input);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error:
+          parsed.error.issues[0]?.message ??
+          PUBLIC_ERROR_MESSAGES.VALIDATION_FAILED,
+      };
+    }
+
+    const supabase = await createClient();
+
+    const { data: duplicateCode } = await supabase
+      .from("subjects")
+      .select("id")
+      .ilike("code", parsed.data.code)
+      .neq("id", parsed.data.id)
+      .maybeSingle();
+
+    if (duplicateCode) {
+      return { ok: false, error: "كود المادة مستخدم لمادة أخرى بالفعل" };
+    }
+
+    const { error } = await supabase
+      .from("subjects")
+      .update({
+        code: parsed.data.code,
+        name: parsed.data.name,
+        stage: parsed.data.stage,
+        track: parsed.data.track,
+        is_graded: parsed.data.is_graded,
+      })
+      .eq("id", parsed.data.id);
+
+    if (error) {
+      logServerError("academics.updateSubject", error, {
+        userId: auth.user.userId,
+        id: parsed.data.id,
+      });
+      return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+    }
+
+    revalidateAcademicConsumers();
+    return { ok: true };
+  } catch (error) {
+    logServerError("academics.updateSubject.unexpected", error);
     return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
   }
 }
@@ -371,10 +490,97 @@ export async function deleteSubject(id: string): Promise<ActionResult> {
       return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
     }
 
-    revalidatePath("/admin/academics");
+    revalidateAcademicConsumers();
     return { ok: true };
   } catch (error) {
     logServerError("academics.deleteSubject.unexpected", error);
+    return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+  }
+}
+
+export async function saveGradeSubjects(input: {
+  grade_id: string;
+  subject_ids: string[];
+}): Promise<ActionResult<{ added: number; removed: number }>> {
+  try {
+    const auth = await assertAcademicsAccess();
+    if (!auth.ok) return auth;
+
+    const parsed = syncGradeSubjectsSchema.safeParse(input);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error:
+          parsed.error.issues[0]?.message ??
+          PUBLIC_ERROR_MESSAGES.VALIDATION_FAILED,
+      };
+    }
+
+    const supabase = await createClient();
+
+    const { data: existingRows, error: fetchError } = await supabase
+      .from("grade_subjects")
+      .select("subject_id")
+      .eq("grade_id", parsed.data.grade_id);
+
+    if (fetchError) {
+      if (isMissingGradeSubjectsTableError(fetchError)) {
+        return {
+          ok: false,
+          error:
+            "جدول grade_subjects غير موجود بعد في Supabase. يرجى تشغيل ملف الهجرة أولاً.",
+        };
+      }
+      logServerError("academics.saveGradeSubjects.fetch", fetchError, {
+        userId: auth.user.userId,
+        gradeId: parsed.data.grade_id,
+      });
+      return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+    }
+
+    const currentIds = new Set((existingRows ?? []).map((r) => r.subject_id));
+    const nextIds = new Set(parsed.data.subject_ids);
+
+    const toAdd = parsed.data.subject_ids.filter((id) => !currentIds.has(id));
+    const toRemove = Array.from(currentIds).filter((id) => !nextIds.has(id));
+
+    if (toRemove.length > 0) {
+      const { error: deleteError } = await supabase
+        .from("grade_subjects")
+        .delete()
+        .eq("grade_id", parsed.data.grade_id)
+        .in("subject_id", toRemove);
+
+      if (deleteError) {
+        logServerError("academics.saveGradeSubjects.delete", deleteError, {
+          userId: auth.user.userId,
+          gradeId: parsed.data.grade_id,
+        });
+        return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+      }
+    }
+
+    if (toAdd.length > 0) {
+      const { error: insertError } = await supabase.from("grade_subjects").insert(
+        toAdd.map((subjectId) => ({
+          grade_id: parsed.data.grade_id,
+          subject_id: subjectId,
+        }))
+      );
+
+      if (insertError) {
+        logServerError("academics.saveGradeSubjects.insert", insertError, {
+          userId: auth.user.userId,
+          gradeId: parsed.data.grade_id,
+        });
+        return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
+      }
+    }
+
+    revalidateAcademicConsumers();
+    return { ok: true, data: { added: toAdd.length, removed: toRemove.length } };
+  } catch (error) {
+    logServerError("academics.saveGradeSubjects.unexpected", error);
     return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
   }
 }
@@ -408,7 +614,7 @@ export async function assignTeacherToClassSubject(input: {
         .single(),
       supabase
         .from("subjects")
-        .select("id, grade_id")
+        .select("id")
         .eq("id", parsed.data.subject_id)
         .single(),
       supabase
@@ -424,7 +630,7 @@ export async function assignTeacherToClassSubject(input: {
         .maybeSingle(),
     ]);
 
-    if (classRes.error || !classRes.data) {
+    if (classRes.error || !classRes.data || !classRes.data.grade_id) {
       return { ok: false, error: "الفصل المحدد غير موجود" };
     }
 
@@ -432,11 +638,13 @@ export async function assignTeacherToClassSubject(input: {
       return { ok: false, error: "المادة المحددة غير موجودة" };
     }
 
-    if (classRes.data.grade_id !== subjectRes.data.grade_id) {
-      return {
-        ok: false,
-        error: "المادة المختارة لا تنتمي إلى نفس الصف الدراسي الخاص بالفصل",
-      };
+    const gradeLinkCheck = await isSubjectAssignedToGrade(
+      supabase,
+      classRes.data.grade_id,
+      parsed.data.subject_id
+    );
+    if (!gradeLinkCheck.ok) {
+      return { ok: false, error: gradeLinkCheck.error };
     }
 
     if (
@@ -467,7 +675,7 @@ export async function assignTeacherToClassSubject(input: {
       return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
     }
 
-    revalidatePath("/admin/academics");
+    revalidateAcademicConsumers();
     return { ok: true };
   } catch (error) {
     logServerError("academics.assignTeacher.unexpected", error);
@@ -499,7 +707,7 @@ export async function deleteClassSubject(id: string): Promise<ActionResult> {
       return { ok: false, error: PUBLIC_ERROR_MESSAGES.GENERIC };
     }
 
-    revalidatePath("/admin/academics");
+    revalidateAcademicConsumers();
     return { ok: true };
   } catch (error) {
     logServerError("academics.deleteClassSubject.unexpected", error);

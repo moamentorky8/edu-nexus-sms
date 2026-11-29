@@ -85,15 +85,6 @@ export default async function TeacherLayout({
     });
   }
 
-  if (hasPermission(user.role, user.permissions, "manage_fees")) {
-    navItems.push({
-      label: "المصاريف",
-      href: "/admin/fees",
-      icon: "fees",
-      section: "صلاحيات إدارية",
-    });
-  }
-
   return (
     <PortalShell
       portalTitle="بوابة المعلم"

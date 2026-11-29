@@ -65,7 +65,13 @@ export const loginSchema = z.object({
     .max(128, "كلمة المرور غير صالحة"),
 });
 
-export const userRoleSchema = z.enum(["admin", "teacher", "student", "parent"]);
+export const userRoleSchema = z.enum([
+  "super_admin",
+  "admin",
+  "teacher",
+  "student",
+  "parent",
+]);
 
 export const createUserSchema = z.object({
   full_name: sanitizedString({
@@ -178,14 +184,122 @@ export const createClassSchema = z.object({
   academic_year_id: z.string().uuid("يرجى اختيار السنة الدراسية"),
 });
 
+export const subjectStageSchema = z.enum([
+  "All",
+  "Primary",
+  "Preparatory",
+  "Secondary",
+]);
+
+export const subjectTrackSchema = z.enum(["General", "Science", "Arts"]);
+
+export const subjectCodeSchema = z
+  .string()
+  .transform((val) => sanitizeInput(val).toUpperCase())
+  .pipe(
+    z
+      .string()
+      .min(2, "كود المادة يجب أن لا يقل عن حرفين")
+      .max(20, "كود المادة يجب أن لا يتجاوز 20 حرفاً")
+      .regex(
+        /^[A-Z0-9_-]+$/,
+        "كود المادة يجب أن يحتوي على حروف إنجليزية وأرقام أو (-) فقط"
+      )
+  );
+
 export const createSubjectSchema = z.object({
+  code: subjectCodeSchema,
   name: sanitizedString({
     min: 2,
     max: 120,
     minMessage: "اسم المادة الدراسية يجب أن لا يقل عن حرفين",
   }),
-  grade_id: z.string().uuid("يرجى اختيار الصف الدراسي"),
+  stage: subjectStageSchema,
+  track: subjectTrackSchema,
+  is_graded: z.boolean(),
+  grade_ids: z
+    .array(z.string().uuid("معرف الصف غير صالح"))
+    .optional()
+    .default([])
+    .transform((items) => Array.from(new Set(items))),
 });
+
+export const updateSubjectSchema = z.object({
+  id: recordIdSchema,
+  code: subjectCodeSchema,
+  name: sanitizedString({
+    min: 2,
+    max: 120,
+    minMessage: "اسم المادة الدراسية يجب أن لا يقل عن حرفين",
+  }),
+  stage: subjectStageSchema,
+  track: subjectTrackSchema,
+  is_graded: z.boolean(),
+});
+
+export const syncGradeSubjectsSchema = z.object({
+  grade_id: z.string().uuid("يرجى اختيار الصف الدراسي"),
+  subject_ids: z
+    .array(z.string().uuid("معرف المادة غير صالح"))
+    .transform((items) => Array.from(new Set(items))),
+});
+
+export const tuitionPaymentStatusSchema = z.enum([
+  "Paid",
+  "Partial",
+  "Pending",
+  "Overdue",
+]);
+
+export const upsertTuitionPaymentSchema = z
+  .object({
+    id: z.string().uuid("معرف الفاتورة غير صالح").optional().nullable(),
+    student_id: z.string().uuid("يرجى اختيار الطالب"),
+    academic_year: sanitizedString({
+      min: 4,
+      max: 20,
+      minMessage: "يرجى إدخال السنة الدراسية",
+      maxMessage: "السنة الدراسية طويلة جداً",
+    }),
+    fee_type: sanitizedString({
+      min: 2,
+      max: 50,
+      minMessage: "يرجى تحديد نوع الرسوم",
+      maxMessage: "نوع الرسوم طويل جداً",
+    }),
+    total_amount: z.coerce
+      .number()
+      .positive("إجمالي الرسوم يجب أن يكون أكبر من صفر")
+      .max(10_000_000, "المبلغ الإجمالي كبير جداً"),
+    paid_amount: z.coerce
+      .number()
+      .min(0, "المبلغ المدفوع لا يمكن أن يكون سالباً")
+      .max(10_000_000, "المبلغ المدفوع كبير جداً"),
+    status: tuitionPaymentStatusSchema.optional().default("Pending"),
+    payment_method: sanitizedString({
+      min: 2,
+      max: 30,
+      minMessage: "يرجى اختيار طريقة الدفع",
+      maxMessage: "طريقة الدفع طويلة جداً",
+    }),
+    payment_date: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "صيغة تاريخ الدفع غير صالحة"),
+    notes: z
+      .string()
+      .optional()
+      .nullable()
+      .transform((val) => (val ? sanitizeInput(val) : null)),
+  })
+  .superRefine((data, ctx) => {
+    if (data.paid_amount > data.total_amount) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["paid_amount"],
+        message: "المبلغ المدفوع لا يمكن أن يتجاوز إجمالي الرسوم",
+      });
+    }
+  });
 
 export const assignClassSubjectSchema = z.object({
   class_id: z.string().uuid("يرجى اختيار الفصل"),
@@ -318,6 +432,11 @@ export const publicProfileSchema = z.object({
 });
 
 export const adminSessionProfileSchema = publicProfileSchema.extend({
+  is_suspended: z
+    .boolean()
+    .nullable()
+    .optional()
+    .transform((val) => Boolean(val)),
   permissions: z
     .array(z.string())
     .nullable()
@@ -329,6 +448,18 @@ export const adminSessionProfileSchema = publicProfileSchema.extend({
           )
         : []
     ),
+});
+
+export const toggleUserSuspensionSchema = z.object({
+  userId: z.string().uuid("معرف المستخدم غير صالح"),
+  isSuspended: z.boolean(),
+});
+
+export const permanentDeleteUserSchema = z.object({
+  userId: z.string().uuid("معرف المستخدم غير صالح"),
+  confirmation: z.literal("DELETE", {
+    errorMap: () => ({ message: "يجب كتابة كلمة DELETE للتأكيد" }),
+  }),
 });
 
 export const adminUserRowSchema = z.object({
@@ -343,6 +474,11 @@ export const adminUserRowSchema = z.object({
     .nullable()
     .transform((val) => (val ? sanitizeInput(val) : null)),
   role: userRoleSchema,
+  is_suspended: z
+    .boolean()
+    .nullable()
+    .optional()
+    .transform((val) => Boolean(val)),
   class_id: z.string().uuid().nullable().optional().default(null),
   class_label: z.string().nullable().optional().default(null),
   linked_student_ids: z.array(z.string().uuid()).optional().default([]),
@@ -384,10 +520,12 @@ export const updatePermissionsOutputSchema = z.object({
 
 export const loginRedirectSchema = z.object({
   redirectTo: z.enum([
+    ROLE_DASHBOARD_PATHS.super_admin,
     ROLE_DASHBOARD_PATHS.admin,
     ROLE_DASHBOARD_PATHS.teacher,
     ROLE_DASHBOARD_PATHS.student,
     ROLE_DASHBOARD_PATHS.parent,
+    "/suspended",
   ]),
 });
 

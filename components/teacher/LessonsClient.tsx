@@ -17,6 +17,7 @@ import {
   createLessonAction,
   deleteLessonAction,
 } from "@/app/teacher/lessons/actions";
+import { ClassSubjectSelect } from "@/components/teacher/ClassSubjectSelect";
 import type { TeacherClassSubjectOption } from "@/lib/teacher/queries";
 
 export interface LessonRow {
@@ -147,21 +148,11 @@ export function LessonsClient({ classSubjects, lessons }: LessonsClientProps) {
           <label className="mb-1.5 block text-xs font-bold text-slate-600">
             اختر الفصل والمادة
           </label>
-          <select
+          <ClassSubjectSelect
             value={selectedClassSubjectId}
-            onChange={(e) => setSelectedClassSubjectId(e.target.value)}
-            className="h-11 w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 text-sm font-semibold text-slate-900 outline-none focus:border-[#1D4ED8] focus:bg-white"
-          >
-            {classSubjects.length === 0 ? (
-              <option value="">لا توجد فصول ومواد مسندة لك</option>
-            ) : (
-              classSubjects.map((cs) => (
-                <option key={cs.id} value={cs.id}>
-                  {cs.label}
-                </option>
-              ))
-            )}
-          </select>
+            onChange={setSelectedClassSubjectId}
+            classSubjects={classSubjects}
+          />
         </div>
       </div>
 

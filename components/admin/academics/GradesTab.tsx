@@ -1,9 +1,15 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { Loader2, Plus, Trash2 } from "lucide-react";
 import { createGrade } from "@/app/admin/academics/actions";
+import { StageFilterPills } from "@/components/admin/academics/StageFilterPills";
 import type { FeedbackMessage, GradeItem } from "@/lib/admin/academics-types";
+import {
+  getGradeStage,
+  getGradeStageLabel,
+  type StageFilterKey,
+} from "@/lib/utils/academics";
 
 interface GradesTabProps {
   grades: GradeItem[];
@@ -19,7 +25,27 @@ export function GradesTab({
   onRequestDelete,
 }: GradesTabProps) {
   const [name, setName] = useState("");
+  const [stageFilter, setStageFilter] = useState<StageFilterKey>("all");
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const stageCounts = useMemo(() => {
+    const counts: Record<StageFilterKey, number> = {
+      all: grades.length,
+      primary: 0,
+      prep: 0,
+      secondary: 0,
+    };
+    for (const grade of grades) {
+      const stage = getGradeStage(grade.name);
+      if (stage !== "other") counts[stage] += 1;
+    }
+    return counts;
+  }, [grades]);
+
+  const filteredGrades = useMemo(() => {
+    if (stageFilter === "all") return grades;
+    return grades.filter((g) => getGradeStage(g.name) === stageFilter);
+  }, [grades, stageFilter]);
 
   async function handleAdd(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -50,11 +76,12 @@ export function GradesTab({
           </label>
           <input
             type="text"
+            dir="ltr"
             required
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="مثال: الصف الأول الإعدادي"
-            className="h-10 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-sm text-slate-900 outline-none focus:border-[#1D4ED8]"
+            placeholder="Grade 1 - Primary"
+            className="h-10 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-left text-sm text-slate-900 outline-none focus:border-[#1D4ED8]"
           />
         </div>
 
@@ -72,29 +99,46 @@ export function GradesTab({
         </button>
       </form>
 
+      <StageFilterPills
+        value={stageFilter}
+        onChange={setStageFilter}
+        counts={stageCounts}
+      />
+
       <div className="overflow-x-auto rounded-xl border border-[#E2E8F0]">
-        <table className="w-full min-w-[420px] text-right text-sm">
+        <table className="w-full min-w-[460px] text-right text-sm">
           <thead className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-xs font-bold text-slate-500">
             <tr>
               <th className="px-4 py-3">الصف الدراسي</th>
+              <th className="px-4 py-3">المرحلة</th>
               <th className="px-4 py-3 text-left">الإجراءات</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[#E2E8F0] bg-white">
-            {grades.length === 0 ? (
+            {filteredGrades.length === 0 ? (
               <tr>
                 <td
-                  colSpan={2}
+                  colSpan={3}
                   className="px-4 py-8 text-center text-sm text-slate-500"
                 >
-                  لا توجد صفوف دراسية مسجلة بعد.
+                  لا توجد صفوف دراسية مطابقة لهذا الفلتر.
                 </td>
               </tr>
             ) : (
-              grades.map((grade) => (
+              filteredGrades.map((grade) => (
                 <tr key={grade.id} className="hover:bg-[#F8FAFC]/70">
-                  <td className="px-4 py-3 font-bold text-slate-900">
-                    {grade.name}
+                  <td className="px-4 py-3">
+                    <span
+                      dir="ltr"
+                      className="inline-block rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1 text-xs font-bold text-slate-900"
+                    >
+                      {grade.name}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3">
+                    <span className="inline-flex rounded-lg bg-blue-50 px-2.5 py-1 text-xs font-semibold text-[#1D4ED8]">
+                      {getGradeStageLabel(grade.name)}
+                    </span>
                   </td>
                   <td className="px-4 py-3 text-left">
                     <button

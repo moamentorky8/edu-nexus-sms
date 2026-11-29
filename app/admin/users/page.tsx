@@ -1,7 +1,9 @@
 import { createAdminClient } from "@/lib/supabase/admin";
+import { fetchGradeSubjectPairs } from "@/lib/academics/grade-subjects";
 import { requirePermissionOrRedirect } from "@/lib/security/admin-guard";
 import { logServerError } from "@/lib/security/logger";
 import { adminUserRowSchema, validateOutput } from "@/lib/security/validation";
+import { compareClassesNaturally } from "@/lib/utils/academics";
 import { UsersManagementClient } from "@/components/admin/UsersManagementClient";
 import type {
   AdminUserRow,
@@ -54,18 +56,57 @@ export default async function AdminUsersPage() {
   const currentUser = await requirePermissionOrRedirect("manage_users");
   const supabaseAdmin = createAdminClient();
 
+  let suspensionColumnAvailable = true;
+  let profilesListData: Array<{
+    id: string;
+    full_name: string;
+    role: string;
+    phone: string | null;
+    class_id: string | null;
+    permissions: string[] | null;
+    is_suspended?: boolean | null;
+    created_at: string | null;
+  }> = [];
+
+  const profilesWithSuspendedRes = await supabaseAdmin
+    .from("profiles")
+    .select(
+      "id, full_name, role, phone, class_id, permissions, is_suspended, created_at"
+    )
+    .order("created_at", { ascending: false });
+
+  if (profilesWithSuspendedRes.error?.code === "42703") {
+    suspensionColumnAvailable = false;
+    const fallbackProfilesRes = await supabaseAdmin
+      .from("profiles")
+      .select("id, full_name, role, phone, class_id, permissions, created_at")
+      .order("created_at", { ascending: false });
+
+    if (fallbackProfilesRes.error) {
+      logServerError("adminUsersPage.profilesList", fallbackProfilesRes.error);
+    }
+    profilesListData = (fallbackProfilesRes.data ?? []).map((p) => ({
+      ...p,
+      is_suspended: false,
+    }));
+  } else {
+    if (profilesWithSuspendedRes.error) {
+      logServerError(
+        "adminUsersPage.profilesList",
+        profilesWithSuspendedRes.error
+      );
+    }
+    profilesListData = profilesWithSuspendedRes.data ?? [];
+  }
+
   const [
-    profilesRes,
     emailById,
     classesRes,
     subjectsRes,
+    gradeSubjectsRes,
     parentStudentRes,
     classSubjectsRes,
   ] = await Promise.all([
-    supabaseAdmin
-      .from("profiles")
-      .select("id, full_name, role, phone, class_id, permissions, created_at")
-      .order("created_at", { ascending: false }),
     listAllAuthUserEmails(),
     supabaseAdmin
       .from("classes")
@@ -75,8 +116,9 @@ export default async function AdminUsersPage() {
       .order("name", { ascending: true }),
     supabaseAdmin
       .from("subjects")
-      .select("id, name, grade_id")
+      .select("id, code, name, is_graded")
       .order("name", { ascending: true }),
+    fetchGradeSubjectPairs(supabaseAdmin),
     supabaseAdmin.from("parent_student").select("parent_id, student_id"),
     supabaseAdmin
       .from("class_subjects")
@@ -85,15 +127,12 @@ export default async function AdminUsersPage() {
       ),
   ]);
 
-  if (profilesRes.error) {
-    logServerError("adminUsersPage.profilesList", profilesRes.error);
-  }
   if (classesRes.error) {
     logServerError("adminUsersPage.classesList", classesRes.error);
   }
 
-  const classOptions: ClassSelectOption[] = (classesRes.data ?? []).map(
-    (cls) => {
+  const classOptions: ClassSelectOption[] = (classesRes.data ?? [])
+    .map((cls) => {
       const gradeRel = unwrapRel(cls.grades);
       const yearRel = unwrapRel(cls.academic_years);
       const gradeName = gradeRel?.name ?? "بدون صف";
@@ -105,31 +144,45 @@ export default async function AdminUsersPage() {
         grade_name: gradeName,
         academic_year_name: yearName,
         label: yearName
-          ? `${gradeName} - ${cls.name} (${yearName})`
-          : `${gradeName} - ${cls.name}`,
+          ? `${gradeName} — ${cls.name} (${yearName})`
+          : `${gradeName} — ${cls.name}`,
       };
-    }
-  );
+    })
+    .sort((a, b) =>
+      compareClassesNaturally(
+        { gradeName: a.grade_name, className: a.name },
+        { gradeName: b.grade_name, className: b.name }
+      )
+    );
 
   const classLabelById = new Map<string, string>();
   for (const cls of classOptions) {
-    classLabelById.set(cls.id, `${cls.grade_name} - ${cls.name}`);
+    classLabelById.set(cls.id, `${cls.grade_name} — ${cls.name}`);
+  }
+
+  const gradeIdsBySubjectId = new Map<string, string[]>();
+  for (const link of gradeSubjectsRes.rows) {
+    const list = gradeIdsBySubjectId.get(link.subject_id) ?? [];
+    list.push(link.grade_id);
+    gradeIdsBySubjectId.set(link.subject_id, list);
   }
 
   const subjectOptions: SubjectSelectOption[] = (subjectsRes.data ?? []).map(
     (sub) => ({
       id: sub.id,
+      code: sub.code ?? "",
       name: sub.name,
-      grade_id: sub.grade_id,
+      is_graded: sub.is_graded ?? true,
+      assigned_grade_ids: gradeIdsBySubjectId.get(sub.id) ?? [],
     })
   );
 
   const profileNameById = new Map<string, string>();
-  for (const profile of profilesRes.data ?? []) {
+  for (const profile of profilesListData) {
     profileNameById.set(profile.id, profile.full_name);
   }
 
-  const studentOptions: StudentSelectOption[] = (profilesRes.data ?? [])
+  const studentOptions: StudentSelectOption[] = profilesListData
     .filter((profile) => profile.role === "student")
     .map((profile) => ({
       id: profile.id,
@@ -164,7 +217,7 @@ export default async function AdminUsersPage() {
     const gradeRel = unwrapRel(classRel?.grades);
     const subjectRel = unwrapRel(cs.subjects);
     const classTitle = gradeRel?.name
-      ? `${gradeRel.name} - ${classRel?.name ?? ""}`
+      ? `${gradeRel.name} — ${classRel?.name ?? ""}`
       : (classRel?.name ?? "—");
     const label = `${subjectRel?.name ?? "مادة"} (${classTitle})`;
 
@@ -178,7 +231,7 @@ export default async function AdminUsersPage() {
     assignmentsByTeacherId.set(cs.teacher_id, list);
   }
 
-  const safeUsers: AdminUserRow[] = (profilesRes.data ?? []).map((profile) => {
+  const safeUsers: AdminUserRow[] = profilesListData.map((profile) => {
     const linkedIds = childrenByParentId.get(profile.id) ?? [];
     const linkedNames = linkedIds
       .map((id) => profileNameById.get(id))
@@ -186,6 +239,7 @@ export default async function AdminUsersPage() {
 
     return validateOutput(adminUserRowSchema, {
       ...profile,
+      is_suspended: Boolean(profile.is_suspended),
       email: emailById.get(profile.id) ?? null,
       class_label: profile.class_id
         ? (classLabelById.get(profile.class_id) ?? null)
@@ -200,6 +254,8 @@ export default async function AdminUsersPage() {
     <UsersManagementClient
       initialUsers={safeUsers}
       currentAdminId={currentUser.userId}
+      currentUserRole={currentUser.role}
+      suspensionColumnAvailable={suspensionColumnAvailable}
       classOptions={classOptions}
       subjectOptions={subjectOptions}
       studentOptions={studentOptions}

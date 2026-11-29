@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ROLE_LABELS_AR } from "@/lib/auth/roles";
+import { ROLE_LABELS_AR, isAdminRole } from "@/lib/auth/roles";
 import { requireAnyPermissionOrRedirect } from "@/lib/security/admin-guard";
 import { hasPermission, type PermissionKey } from "@/lib/security/permissions";
 import { PortalShell, type PortalNavItem } from "@/components/layout/PortalShell";
@@ -22,9 +22,10 @@ export default async function AdminLayout({
     ADMIN_DELEGATABLE_PERMISSIONS
   );
 
+  const isAdmin = isAdminRole(user.role);
   const navItems: PortalNavItem[] = [];
 
-  if (user.role === "admin") {
+  if (isAdmin) {
     navItems.push({
       label: "الرئيسية",
       href: "/admin",
@@ -54,10 +55,10 @@ export default async function AdminLayout({
     });
   }
 
-  if (hasPermission(user.role, user.permissions, "manage_fees")) {
+  if (isAdmin) {
     navItems.push({
-      label: "المصاريف",
-      href: "/admin/fees",
+      label: "المالية والمصاريف",
+      href: "/admin/payments",
       icon: "fees",
     });
   }
@@ -65,18 +66,24 @@ export default async function AdminLayout({
   if (hasPermission(user.role, user.permissions, "send_warnings")) {
     navItems.push({
       label: "الإنذارات",
-      href: user.role === "admin" ? "/admin/warnings" : "/teacher/warnings",
+      href: isAdmin ? "/admin/warnings" : "/teacher/warnings",
       icon: "warnings",
+    });
+  }
+
+  if (isAdmin) {
+    navItems.push({
+      label: "سجل التدقيق",
+      href: "/admin/audit-logs",
+      icon: "audit",
     });
   }
 
   return (
     <PortalShell
-      portalTitle={
-        user.role === "admin" ? "لوحة تحكم الإدارة" : "الإدارة المفوضة"
-      }
+      portalTitle={isAdmin ? "لوحة تحكم الإدارة" : "الإدارة المفوضة"}
       roleLabel={ROLE_LABELS_AR[user.role]}
-      homeHref={user.role === "admin" ? "/admin" : "/teacher"}
+      homeHref={isAdmin ? "/admin" : "/teacher"}
       userName={user.fullName}
       userEmail={user.email}
       navItems={navItems}

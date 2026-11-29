@@ -2,6 +2,7 @@ import { createServerClient, type SetAllCookies } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import {
   ROLE_DASHBOARD_PATHS,
+  isAdminRole,
   isProtectedPath,
   isUserRole,
 } from "@/lib/auth/roles";
@@ -21,7 +22,6 @@ const ADMIN_ROUTE_PERMISSIONS: ReadonlyArray<{
 }> = [
   { prefix: "/admin/users", permission: "manage_users" },
   { prefix: "/admin/academics", permission: "manage_academics" },
-  { prefix: "/admin/fees", permission: "manage_fees" },
   { prefix: "/admin/warnings", permission: "send_warnings" },
 ];
 
@@ -186,12 +186,34 @@ export async function middleware(request: NextRequest) {
       : supabaseResponse;
   }
 
-  if (pathname === "/login" || pathname === "/" || protectedRoute) {
-    const { data: profile, error: profileError } = await supabase
+  if (pathname === "/login" || pathname === "/" || pathname === "/suspended" || protectedRoute) {
+    let profile: {
+      role: string;
+      permissions: string[] | null;
+      is_suspended?: boolean | null;
+    } | null = null;
+    let profileError: { code?: string; message?: string } | null = null;
+
+    const profileRes = await supabase
       .from("profiles")
-      .select("role, permissions")
+      .select("role, permissions, is_suspended")
       .eq("id", user.id)
       .single();
+
+    if (profileRes.error?.code === "42703") {
+      const fallbackRes = await supabase
+        .from("profiles")
+        .select("role, permissions")
+        .eq("id", user.id)
+        .single();
+      profile = fallbackRes.data
+        ? { ...fallbackRes.data, is_suspended: false }
+        : null;
+      profileError = fallbackRes.error;
+    } else {
+      profile = profileRes.data;
+      profileError = profileRes.error;
+    }
 
     if (profileError) {
       logServerError("middleware.profileLookup", profileError, {
@@ -206,14 +228,25 @@ export async function middleware(request: NextRequest) {
       return supabaseResponse;
     }
 
+    if (profile.is_suspended) {
+      if (pathname !== "/suspended") {
+        return redirectWithCookies(request, supabaseResponse, "/suspended");
+      }
+      return supabaseResponse;
+    }
+
     const dashboardPath = ROLE_DASHBOARD_PATHS[profile.role];
+
+    if (pathname === "/suspended") {
+      return redirectWithCookies(request, supabaseResponse, dashboardPath);
+    }
 
     if (pathname === "/login" || pathname === "/") {
       return redirectWithCookies(request, supabaseResponse, dashboardPath);
     }
 
     if (protectedRoute) {
-      if (profile.role === "admin") {
+      if (isAdminRole(profile.role)) {
         return supabaseResponse;
       }
 
